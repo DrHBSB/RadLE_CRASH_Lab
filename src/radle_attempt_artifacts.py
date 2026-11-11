@@ -26,6 +26,18 @@ def jsonable(value):
     raise TypeError('Unsupported response field type')
 
 
+def embedded_transient_error(value):
+    """Recognize the error-only chat envelope observed for the Morning timeout."""
+    if (not isinstance(value, dict) or value.get('choices') not in (None, [])
+            or 'output' in value):
+        return None
+    error = value.get('error')
+    if not isinstance(error, dict):
+        return None
+    code = error.get('code')
+    return code if type(code) is int and code == 504 else None
+
+
 def redact(value, sensitive_values=()):
     if isinstance(value, dict):
         return {k: redact(v, sensitive_values) for k, v in value.items()
@@ -110,7 +122,10 @@ def response_metadata(data):
         if all(isinstance(p, dict) and p.get('type') in {'text', 'output_text'}
                and isinstance(p.get('text'), str) for p in content):
             content = ''.join(p['text'] for p in content)
+    reasoning = message.get('reasoning')
     return dict(response_id=data.get('id'), response_status=data.get('status'),
+                transport=data.get('transport'), returned_model=data.get('model'),
+                readable_reasoning_chars=len(reasoning.strip()) if isinstance(reasoning, str) else None,
                 finish_reason=choice.get('finish_reason') or data.get('finish_reason'),
                 native_finish_reason=choice.get('native_finish_reason') or data.get('native_finish_reason'),
                 incomplete_reason=(data.get('incomplete_details') or {}).get('reason'),

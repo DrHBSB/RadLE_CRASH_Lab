@@ -44,6 +44,59 @@ def has_attempt(state, max_attempts):
     return state['attempts'] < state.get('repair_attempt', max_attempts)
 
 
+def repair_candidate(state, policy, max_attempts):
+    from radle_retry_policy import eligible
+    if state['status'] == 'pending' and state['attempts'] < max_attempts:
+        return False
+    return eligible(state, policy)
+
+
+def verified_embedded_error(state, key, journal):
+    """Verify the exact archived response for an earlier blocked attempt."""
+    value = state.get('value') or {}
+    receipt, identity = value.get('response_receipt'), value.get('request_identity')
+    if (state['status'] != 'blocked' or value.get('execution_stage') != 'local_response_processing'
+            or not value.get('response_received') or value.get('remote_outcome_unknown')
+            or not isinstance(receipt, dict)
+            or not isinstance(identity, dict)):
+        return None
+    from radle_attempt_artifacts import read_verified, embedded_transient_error
+    name = Path(receipt['path']).name
+    if not name.startswith(identity.get('attempt_id', '') + '.response_received.'):
+        raise ValueError('Response receipt filename does not match attempt')
+    path = Path(journal).parent.parent / 'attempt_artifacts' / name
+    artifact = read_verified({'path': str(path), 'sha256': receipt['sha256']})
+    case, model = json.loads(key)
+    if (artifact.get('stage') != 'response_received' or artifact.get('identity') != identity
+            or identity.get('case') != case or identity.get('model') != model
+            or identity.get('journal_attempt') != state['attempts']):
+        raise ValueError('Blocked response identity mismatch')
+    return embedded_transient_error(artifact['payload'])
+
+
+def apply_unused_grant_revocation(state, event):
+    from radle_retry_policy import fingerprint
+    policy = state.get('retry_policy') or {}
+    if (state['status'] != 'pending' or state['attempts'] != 0
+            or state.get('retry_authorizations') != [policy.get('id')]
+            or state.get('repair_attempt') != policy.get('attempts_per_pair')
+            or event.get('policy_id') != policy.get('id')
+            or event.get('prior_sha256') != fingerprint(state)):
+        raise ValueError('Unused retry grant does not match unstarted job')
+    for field in ('retry_policy', 'retry_authorizations', 'repair_attempt'):
+        state.pop(field, None)
+
+
+def apply_embedded_error_reclassification(state, event, verified_code):
+    if (verified_code is None or event.get('code') != verified_code
+            or event.get('attempt') != state['attempts']
+            or event.get('receipt_sha256') != state['value']['response_receipt']['sha256']):
+        raise ValueError('Embedded error reclassification evidence mismatch')
+    value = dict(state['value'], http_status=verified_code, execution_stage='embedded_provider_error',
+                 recovered_from_archived_response=True)
+    state.update(status='retry', value=value, ready_at=0)
+
+
 def model_pacing(states):
     """Recover scheduling evidence without changing request authority."""
     policies = {}
@@ -186,6 +239,11 @@ def replay(path, manifest):
         elif event['type'] == 'retry_pass_authorized':
             from radle_retry_policy import apply
             apply(state, event)
+        elif event['type'] == 'unused_retry_grant_revoked':
+            apply_unused_grant_revocation(state, event)
+        elif event['type'] == 'embedded_error_reclassified':
+            code = verified_embedded_error(state, event['key'], path)
+            apply_embedded_error_reclassification(state, event, code)
         elif event["type"] == "repair_authorized":
             if (state['status'] not in {'uncertain', 'terminal', 'rejected'}
                     or 'repair_attempt' in state
@@ -275,6 +333,27 @@ def run(jobs, call, folder, *, concurrency=2, max_attempts=3, contract=None,
                 {"source_sha256", "adapter_sha256", "scheduler_sha256"}} if isinstance(contract, dict) else {}
         if code:
             append(journal, {"type": "code_version", "at": time.time(), "hashes": code})
+        if resume_blocked or retry_authorization is not None:
+            from radle_retry_policy import fingerprint
+            for key, state in states.items():
+                if key not in selected:
+                    continue
+                if (state['status'] == 'pending' and state['attempts'] == 0
+                        and manifest.get('initial_attempts', {}).get(key, 0) == 0
+                        and state.get('retry_policy')):
+                    event = {'type': 'unused_retry_grant_revoked', 'key': key,
+                             'policy_id': state['retry_policy']['id'], 'prior_sha256': fingerprint(state)}
+                    apply_unused_grant_revocation(state, event)
+                    append(journal, event)
+                if retry_authorization is not None:
+                    continue
+                embedded = verified_embedded_error(state, key, journal)
+                if embedded is not None:
+                    event = {'type': 'embedded_error_reclassified', 'key': key,
+                             'attempt': state['attempts'], 'code': embedded,
+                             'receipt_sha256': state['value']['response_receipt']['sha256']}
+                    append(journal, event)
+                    apply_embedded_error_reclassification(state, event, embedded)
         # A deliberate resume rechecks known rejections before spending on other jobs.
         recovery = [k for k, s in states.items() if k in selected and s["status"] in {"quota", "blocked"}]
         paused = bool(recovery) and not resume_blocked
@@ -283,6 +362,10 @@ def run(jobs, call, folder, *, concurrency=2, max_attempts=3, contract=None,
         if resume_blocked:
             recovery = [k for k in recovery if states[k]["attempts"] < max_attempts]
         recovery_prior = {k: states[k]['status'] for k in recovery}
+        if retry_authorization is not None and recovery:
+            # A repair pass cannot dispatch blocked ordinary jobs. Stop for review
+            # rather than authorizing unstarted work or waiting forever.
+            paused = True
         if not resume_blocked:
             paused = paused or any(
                 key in selected and state['status'] == 'failed'
@@ -308,7 +391,8 @@ def run(jobs, call, folder, *, concurrency=2, max_attempts=3, contract=None,
             if retry_authorization is not None:
                 from radle_retry_policy import eligible, event_for, apply, resumable
                 policy = retry_authorization
-                candidates = [k for k, s in states.items() if k in selected and eligible(s, policy)]
+                candidates = [k for k, s in states.items()
+                              if k in selected and repair_candidate(s, policy, max_attempts)]
                 previously = [k for k, s in states.items() if policy['id'] in s.get('retry_authorizations', [])]
                 if len(set(candidates + previously)) > policy['max_pairs']:
                     raise ValueError('Retry candidates exceed the explicit maximum pair count')

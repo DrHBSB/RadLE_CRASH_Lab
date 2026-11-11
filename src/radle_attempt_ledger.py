@@ -75,7 +75,9 @@ def read_ledger(journal, manifest):
                             response_received_recorded=artifact['stage'] == 'response_received',
                             observation='Verified private stage receipt; inspect lineage before authorizing another call.')
         if artifact['stage'] == 'prepared':
-            row['reasoning_retry'] = artifact['payload'].get('reasoning_retry')
+            payload = artifact['payload']
+            row.update(reasoning_retry=payload.get('reasoning_retry'), transport=payload.get('transport'),
+                       requested_provider_model=payload.get('native_model'))
         elif artifact['stage'] == 'response_received':
             from radle_attempt_artifacts import response_metadata
             row.update(response_metadata(artifact['payload']))

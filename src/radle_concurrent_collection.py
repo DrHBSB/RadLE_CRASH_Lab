@@ -15,6 +15,7 @@ import time
 import pandas as pd
 
 import radle_job_queue as queue
+from radle_attempt_artifacts import embedded_transient_error
 
 
 def retry_delay(header, attempt, now=None):
@@ -36,6 +37,19 @@ def waiting_counts(states, active, max_attempts):
     pending = [s for k, s in states.items() if k not in active and s['status'] in {'pending', 'retry'}]
     return (sum(queue.has_attempt(s, max_attempts) for s in pending),
             sum(not queue.has_attempt(s, max_attempts) for s in pending))
+
+
+def direct_attempt_summary(value):
+    history = value.get('attempt_history') or {}
+    if not history.get('transport'):
+        return ''
+    metadata = value.get('response_metadata') or {}
+    parts = [history['transport'].replace('_', ' ')]
+    for key, label in (('completion_tokens', 'output tokens'),
+                       ('readable_reasoning_chars', 'reasoning chars')):
+        if metadata.get(key) is not None:
+            parts.append(f'{metadata[key]} {label}')
+    return ' · '.join(parts)
 
 
 def check_openrouter_funds(client):
@@ -212,7 +226,8 @@ class LiveProgress:
                               'rejected': 'case held for review; other jobs continue',
                               'failed': 'repair finished unsuccessfully; other jobs continue'}[status]
                     detail = f'{status.upper()} · Case {case} · {model.replace("_", " ")} · {reason} → {action}'
-                self.record(detail)
+                route = direct_attempt_summary(value)
+                self.record(f'{detail} · {route}' if route else detail)
             # Historical holds are not evidence that the scheduler is paused.
             self.phase = 'PAUSING · saving active requests' if event == 'pausing' else 'RUNNING'
             if event == 'stopped':
@@ -331,10 +346,15 @@ def collect(rb, *, client, image_folder, output_csv, models, test_limit=None,
     full_image_hashes = {case: [digest(p) for p in image_index[case]] for case in cases}
     # SDK retries would otherwise multiply the persisted scheduler budget.
     single_client = client.with_options(max_retries=0, timeout=600)
-    direct_transport = getattr(single_client, 'transport_name', None) == 'google_gemini_direct'
+    transport_name = getattr(single_client, 'transport_name', None)
+    direct_morning = transport_name == 'anthropic_gemini_direct'
+    direct_transport = direct_morning or transport_name == 'google_gemini_direct'
+    sensitive_values = (single_client.sensitive_values if direct_morning
+                        else (getattr(single_client, 'api_key', None),))
     def spending_check():
         if direct_transport:
-            return single_client.spending_preflight(models, max_output_tokens)
+            return single_client.spending_preflight(
+                [model for model in models if model['name'] in active_model_names], max_output_tokens)
         return check_openrouter_funds(single_client)
     active_model_names = {m['name'] for m in models}
     with queue.writer_lock(folder):
@@ -449,6 +469,9 @@ def collect(rb, *, client, image_folder, output_csv, models, test_limit=None,
                     detail = detail.replace('_', ' ')
                 if state['status'] == 'retry':
                     detail += f"; eligible in {max(0, round(state['ready_at'] - time.time()))}s, when a slot is free"
+                route = direct_attempt_summary(value)
+                if route:
+                    detail += f' | {route}'
                 log(f"{labels[state['status']]}  case {case} | {name.replace('_', ' ')} | {elapsed:.1f}s | {detail} | saved")
                 evidence = value.get('diagnostic') or {}
                 if 'output_tokens' in evidence:
@@ -513,9 +536,13 @@ def collect(rb, *, client, image_folder, output_csv, models, test_limit=None,
                 if direct_transport:
                     model, params = single_client.prepare_request(model, params)
                 identity = new_identity(job.case, job.model, attempt, params)
-                prepared = persist(artifacts, identity, 'prepared', {
+                prepared_details = {
                     'api_surface': model.get('api_surface', 'chat_completions'),
-                    'max_output_tokens': max_output_tokens, 'reasoning_retry': reasoning_decision})
+                    'max_output_tokens': max_output_tokens, 'reasoning_retry': reasoning_decision}
+                if direct_morning:
+                    prepared_details.update(transport=params['extra_body']['transport'],
+                                            native_model=params['model'])
+                prepared = persist(artifacts, identity, 'prepared', prepared_details)
                 dispatch = persist(artifacts, identity, 'dispatch_entered', {'prepared': prepared})
                 if reasoning_decision['changed']:
                     log(f"REASONING STEP: case {job.case}/{job.model}: {reasoning_decision['previous_effort']} -> {reasoning_decision['selected_effort']}; {reasoning_decision['ceiling_hits_before']} confirmed ceiling hits; output cap unchanged {max_output_tokens}.")
@@ -527,6 +554,8 @@ def collect(rb, *, client, image_folder, output_csv, models, test_limit=None,
             new_attempt = attempt - initial_attempts.get(job.key, 0)
             attempt_history = {'prior_attempts': previous, 'new_attempt': new_attempt, 'collection_attempt': attempt, 'cumulative_attempt': previous + new_attempt, 'is_replacement_retry': previous > 0, 'max_output_tokens': max_output_tokens}
             attempt_history['reasoning_retry'] = reasoning_decision
+            if direct_morning:
+                attempt_history.update(transport=params['extra_body']['transport'], native_model=params['model'])
             t0 = time.time()
             try:
                 if model.get('api_surface') == 'responses':
@@ -560,6 +589,8 @@ def collect(rb, *, client, image_folder, output_csv, models, test_limit=None,
                     kind = 'retry'
                 elif direct_transport and (getattr(exc, 'radle_diagnostic', {}) or {}).get('category') == 'quota':
                     kind = 'quota'
+                elif direct_morning and status == 400 and 'credit balance' in message:
+                    kind = 'quota'
                 elif direct_transport and status in {402, 403}:
                     kind = 'quota' if status == 402 else 'blocked'
                 elif status == 402 and limit_source == 'openrouter_in_flight_budget':
@@ -578,7 +609,7 @@ def collect(rb, *, client, image_folder, output_csv, models, test_limit=None,
                     kind = 'blocked' if account_issue else 'uncertain'
                 elif status in {400, 401, 404, 422}:
                     kind = 'blocked'
-                elif status in {429, 500, 502, 503, 504}:
+                elif status in {429, 500, 502, 503, 504} or (direct_morning and status == 529):
                     kind = 'retry'
                 else:
                     # A dropped connection/stream may already have incurred inference.
@@ -612,16 +643,38 @@ def collect(rb, *, client, image_folder, output_csv, models, test_limit=None,
             try:
                 response_receipt = persist(artifacts, identity, 'response_received',
                     getattr(response, '_radle_original_response', response),
-                    sensitive_values=(getattr(single_client, 'api_key', None),))
+                    sensitive_values=sensitive_values)
                 from radle_attempt_artifacts import jsonable, response_metadata as observe_response
-                response_metadata = observe_response(jsonable(getattr(response, '_radle_original_response', response)))
+                original_response = jsonable(getattr(response, '_radle_original_response', response))
+                if direct_morning:
+                    from radle_attempt_artifacts import redact
+                    original_response = redact(original_response, sensitive_values)
+                if direct_morning and response._radle_policy_rejected:
+                    return queue.Outcome('rejected', {'reason': 'provider_policy_rejection',
+                        'execution_stage': 'response_received', 'response_received': True,
+                        'response_receipt': response_receipt, 'request_identity': identity,
+                        'dispatch_receipt': dispatch, 'attempt_history': attempt_history})
                 if direct_transport and getattr(response, '_radle_remote_unverified', False):
-                    raise RuntimeError('Direct Gemini outcome unverified; original response preserved')
+                    raise RuntimeError('Direct provider outcome unverified; original response preserved')
+                embedded_code = None
+                if (not direct_transport and model.get('api_surface') != 'responses'
+                        and str(single_client.base_url).rstrip('/') == 'https://openrouter.ai/api/v1'):
+                    embedded_code = embedded_transient_error(original_response)
+                if embedded_code is not None:
+                    return queue.Outcome('retry', {'http_status': embedded_code,
+                        'execution_stage': 'embedded_provider_error', 'response_received': True,
+                        'remote_outcome_unknown': False, 'response_receipt': response_receipt,
+                        'request_identity': identity, 'dispatch_receipt': dispatch,
+                        'attempt_history': attempt_history}, retry_after=retry_delay(None, attempt))
+                response_metadata = observe_response(original_response)
                 ceiling_policy.received(job.case, job.model, attempt, max_output_tokens, response_metadata)
                 fields = rb.extract_result(response, round(time.time() - t0, 1), params, False, model)
                 if direct_transport:
-                    fields['Transport_' + job.model] = single_client.transport_name
+                    fields['Transport_' + job.model] = (params['extra_body']['transport'] if direct_morning
+                                                       else single_client.transport_name)
                     fields['Actual_Provider_Model_' + job.model] = response.model
+                if direct_morning:
+                    fields = redact(fields, sensitive_values)
                 fields['Reasoning_Effort_Requested_' + job.model] = reasoning_decision['selected_effort'] or 'provider_default'
                 fields['Reasoning_Retry_Metadata_' + job.model] = queue.encode(reasoning_decision)
                 info = rb.classify_cell_for_audit(pd.Series(fields), job.model, attempts=0,
@@ -677,7 +730,7 @@ def collect(rb, *, client, image_folder, output_csv, models, test_limit=None,
             atomic_json(folder / 'resume_credit_check.json', funds)
             if funds['status'] != 'available':
                 raise RuntimeError('Resume paused: billing check is exhausted or unavailable; see resume_credit_check.json.')
-            log('RESUME: direct Gemini metadata authentication passed; balance unverified; OpenRouter disabled.' if direct_transport else 'RESUME: billing check passed; original attempt limits retained.')
+            log('RESUME: direct provider metadata checks passed; balances unverified; OpenRouter disabled.' if direct_transport else 'RESUME: billing check passed; original attempt limits retained.')
         from radle_reasoning_ceiling import CeilingPolicy
         history = []
         if journal.exists():

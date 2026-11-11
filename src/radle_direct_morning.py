@@ -1,0 +1,173 @@
+"""Native Anthropic and Gemini routes for the two Morning additions."""
+import json
+from types import SimpleNamespace
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+ANTHROPIC_ID = 'claude-fable-5-2'
+GEMINI_ID = 'gemini-4-carbon'
+GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/'
+ROUTES = {
+    'anthropic/claude-fable-5.2': ('anthropic_direct', ANTHROPIC_ID, 'Anthropic'),
+    'google/gemini-4-carbon': ('google_gemini_direct', GEMINI_ID, 'Google AI Studio'),
+}
+SCHEMA = {
+    'type': 'object',
+    'properties': {'diagnosis': {'type': 'string'},
+                   'likert_score': {'type': ['integer', 'null']}},
+    'required': ['diagnosis', 'likert_score'],
+    'additionalProperties': False,
+}
+
+
+class GeminiHTTPError(RuntimeError):
+    def __init__(self, error):
+        super().__init__(f'Gemini API HTTP {error.code}')
+        self.status_code = error.code
+        self.response = SimpleNamespace(headers=error.headers or {})
+        try:
+            message = str(json.load(error).get('error', {}).get('message', '')).lower()
+        except (ValueError, AttributeError):
+            message = ''
+        if any(word in message for word in ('billing', 'daily quota', 'per day', 'prepayment')):
+            self.radle_diagnostic = {'category': 'quota'}
+
+
+class DirectMorningClient:
+    transport_name = 'anthropic_gemini_direct'
+
+    def __init__(self, anthropic_key, gemini_key):
+        from anthropic import Anthropic
+        if not anthropic_key or not gemini_key:
+            raise ValueError('Enable ANTHROPIC_API_KEY and GEMINI_API_KEY for Morning')
+        self._keys = (anthropic_key, gemini_key)
+        self._anthropic = Anthropic(api_key=anthropic_key, max_retries=0, timeout=600,
+                                    base_url='https://api.anthropic.com')
+        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.create))
+
+    @property
+    def sensitive_values(self):
+        return self._keys
+
+    def with_options(self, *, max_retries, timeout):
+        if (max_retries, timeout) != (0, 600):
+            raise ValueError('Direct Morning uses one provider request per attempt')
+        return self
+
+    def _gemini(self, payload=None):
+        path = 'models/' + GEMINI_ID + (':generateContent' if payload is not None else '')
+        data = None if payload is None else json.dumps(payload).encode()
+        request = Request(GEMINI_BASE + path, data=data, headers={'Content-Type': 'application/json'})
+        request.add_unredirected_header('x-goog-api-key', self._keys[1])
+        try:
+            with urlopen(request, timeout=600 if payload is not None else 30) as reply:
+                return json.load(reply)
+        except HTTPError as exc:
+            raise GeminiHTTPError(exc) from None
+
+    def preflight(self, config, models):
+        receipts = []
+        for model in models:
+            transport, native, _ = ROUTES[model['id']]
+            if transport == 'anthropic_direct':
+                metadata = self._anthropic.models.retrieve(native, timeout=30)
+                valid = metadata.id == native
+            else:
+                metadata = self._gemini()
+                valid = (metadata.get('name') == 'models/' + native
+                         and 'generateContent' in metadata.get('supportedGenerationMethods', [])
+                         and metadata.get('thinking') is True
+                         and (metadata.get('outputTokenLimit') or 0) >= config['output_cap'])
+            if not valid:
+                raise RuntimeError(f'{native}: direct model identity or capabilities differ')
+            receipts.append(dict(transport=transport, model=native, retention_verified=False))
+        return receipts
+
+    def spending_preflight(self, models, output_cap):
+        return dict(status='available', routes=self.preflight({'output_cap': output_cap}, models),
+                    billing_balance_verified=False, openrouter_spending_allowed=False)
+
+    def prepare_request(self, model, params):
+        from radle_benchmark import _convert_content_for_anthropic
+        transport, native, provider = ROUTES[model['id']]
+        effort = model['extra']['reasoning']['effort']
+        cap = params['max_tokens']
+        messages = params['messages']
+        if (params['model'] != model['id'] or cap != 32768
+                or len(messages) != 1 or messages[0]['role'] != 'user'
+                or effort not in model['supported_reasoning_efforts']):
+            raise ValueError('Direct Morning request differs from the collection contract')
+        content = messages[0]['content']
+        if any(part['type'] not in {'text', 'image_url'} for part in content):
+            raise ValueError('Unexpected Morning message content')
+        if transport == 'anthropic_direct':
+            payload = dict(model=native, max_tokens=cap,
+                           messages=[dict(role='user', content=_convert_content_for_anthropic(content))],
+                           thinking=dict(type='adaptive', display='summarized'),
+                           output_config=dict(effort=effort, format=dict(type='json_schema', schema=SCHEMA)))
+            returned = [native]
+        else:
+            parts = []
+            for part in content:
+                if part['type'] == 'text':
+                    parts.append(dict(text=part['text']))
+                else:
+                    header, data = part['image_url']['url'].split(';base64,', 1)
+                    if not header.startswith('data:image/'):
+                        raise ValueError('Expected a local inline image')
+                    parts.append(dict(inlineData=dict(mimeType=header[5:], data=data)))
+            payload = dict(contents=[dict(role='user', parts=parts)],
+                           generationConfig=dict(maxOutputTokens=cap, responseMimeType='application/json',
+                                                 thinkingConfig=dict(thinkingLevel=effort.upper(), includeThoughts=True)))
+            returned = [native, 'models/' + native, native + '-20261110']
+        actual = dict(model, expected_provider=provider, expected_returned_model_ids=returned)
+        return actual, dict(model=native, native_payload=payload,
+                            extra_body=dict(transport=transport, reasoning=dict(effort=effort, exclude=False),
+                                            max_output_tokens=cap, response_format=dict(type='json_object')))
+
+    def create(self, *, model, native_payload, extra_body):
+        if model == ANTHROPIC_ID and extra_body['transport'] == 'anthropic_direct':
+            with self._anthropic.messages.stream(**native_payload) as stream:
+                raw = stream.get_final_message().model_dump(mode='json')
+            blocks = raw['content']
+            answer = ''.join(b['text'] for b in blocks if b['type'] == 'text')
+            thought = '\n\n'.join(b['thinking'] for b in blocks if b['type'] == 'thinking')
+            usage = raw['usage']
+            reasoning_tokens = (usage.get('output_tokens_details') or {}).get('thinking_tokens')
+            finish = raw.get('stop_reason')
+            return normalized(raw, raw.get('id'), raw.get('model'), 'Anthropic', extra_body['transport'],
+                              answer, thought, usage.get('input_tokens'), usage.get('output_tokens'),
+                              reasoning_tokens, finish, {'end_turn', 'stop_sequence'}, {'max_tokens'}, {'refusal'})
+        if model == GEMINI_ID and extra_body['transport'] == 'google_gemini_direct':
+            raw = self._gemini(native_payload)
+            candidate = (raw.get('candidates') or [{}])[0]
+            parts = (candidate.get('content') or {}).get('parts') or []
+            answer = ''.join(p.get('text', '') for p in parts if not p.get('thought'))
+            thought = '\n\n'.join(p.get('text', '') for p in parts if p.get('thought'))
+            usage = raw.get('usageMetadata') or {}
+            reasoning_tokens = usage.get('thoughtsTokenCount')
+            completion = usage.get('candidatesTokenCount', 0) + (reasoning_tokens or 0)
+            finish = (raw.get('promptFeedback') or {}).get('blockReason') or candidate.get('finishReason')
+            return normalized(raw, raw.get('responseId'), raw.get('modelVersion'), 'Google AI Studio',
+                              extra_body['transport'], answer, thought, usage.get('promptTokenCount'),
+                              completion, reasoning_tokens, finish, {'STOP'}, {'MAX_TOKENS'},
+                              {'SAFETY', 'RECITATION', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII',
+                               'IMAGE_SAFETY', 'OTHER', 'MODEL_ARMOR'})
+        raise ValueError('No native route for the requested Morning model')
+
+
+def normalized(raw, response_id, model, provider, transport, answer, thought, prompt, completion,
+               reasoning_tokens, finish, completed, length, rejected):
+    status = ('stop' if finish in completed else 'length' if finish in length
+              else 'content_filter' if finish in rejected else 'error')
+    data = dict(id=response_id, model=model, provider=provider, transport=transport, native_response=raw,
+                choices=[dict(finish_reason=status, native_finish_reason=finish,
+                              message=dict(content=answer, reasoning=thought))],
+                usage=dict(prompt_tokens=prompt, completion_tokens=completion,
+                           completion_tokens_details=dict(reasoning_tokens=reasoning_tokens)))
+    response = json.loads(json.dumps(data), object_hook=lambda values: SimpleNamespace(**values))
+    response.model_extra = dict(provider=provider, transport=transport)
+    response._radle_original_response = data
+    response._radle_remote_unverified = status == 'error' or not model
+    response._radle_policy_rejected = status == 'content_filter'
+    return response

@@ -26,7 +26,7 @@ class SharedAdmissionTests(unittest.TestCase):
         fields['Reasoning_Raw_model'] = 'A circular shape is visible.'
         self.assertEqual(preflight.validate_smoke_fields(fields, {'name': 'model', 'require_readable_reasoning': True}), 28)
 
-    def test_morning_uses_shared_config_and_openrouter(self):
+    def test_morning_uses_shared_config_and_direct_providers(self):
         root = Path(__file__).resolve().parents[1]
         notebook = json.loads((root / 'notebooks/RadLE_v1_5_Morning.ipynb').read_text(encoding='utf-8'))
         cells = notebook['cells']
@@ -37,8 +37,10 @@ class SharedAdmissionTests(unittest.TestCase):
             self.assertFalse(cell.get('outputs'))
             compile(''.join(cell['source']), 'Morning', 'exec')
         self.assertIn('radle_collection_admission.load_config', code)
-        self.assertIn('userdata.get("OPENROUTER_API_KEY")', code)
-        self.assertIn('key=_openrouter_key', code)
+        self.assertIn('userdata.get("ANTHROPIC_API_KEY")', code)
+        self.assertIn('userdata.get("GEMINI_API_KEY")', code)
+        self.assertIn('preflight_transport=collection_client', code)
+        self.assertNotIn('OPENROUTER_API_KEY', code)
         self.assertIn('smoke_first=False', code)
         self.assertIn('reuse_smoke_results=False', code)
         self.assertNotIn('radle_openrouter_15', code)

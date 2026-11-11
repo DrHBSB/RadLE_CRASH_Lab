@@ -22,7 +22,7 @@ def repair_grants(original, manifest, journal, depth=0):
     from radle_job_queue import identity
     if not lines or identity(json.loads(lines[0])) != identity(manifest):
         raise ValueError('Recovery refused: archive identity mismatch')
-    grants, results = {}, {}
+    grants, results, started = {}, {}, set()
     for number, line in enumerate(lines[1:], 2):
         try:
             event = json.loads(line)
@@ -48,6 +48,8 @@ def repair_grants(original, manifest, journal, depth=0):
                         or any(state.get(field) != grant.get(field) for field in ('repair_attempt', 'repair_round', 'retry_authorizations', 'retry_policy'))):
                     raise ValueError('Recovery refused: invalid prior snapshot state')
                 results[key] = dict(attempt=state['attempts'], status=state['status'], value=state.get('value', {}))
+        elif kind == 'start':
+            started.add(event['key'])
         elif kind == 'result':
             key = event['key']
             previous = results.get(key)
@@ -56,13 +58,34 @@ def repair_grants(original, manifest, journal, depth=0):
         elif kind == 'retry_pass_authorized':
             from radle_retry_policy import apply
             key = event['key']
-            if key not in manifest['jobs'] or key not in results:
+            if key not in manifest['jobs']:
                 raise ValueError('Recovery refused: missing prior retry evidence')
-            prior = results[key]
-            state = dict(status=prior['status'], attempts=prior['attempt'], value=prior.get('value', {}))
+            prior = results.get(key)
+            state = (dict(status=prior['status'], attempts=prior['attempt'], value=prior.get('value', {}))
+                     if prior else dict(status='pending', attempts=manifest.get('initial_attempts', {}).get(key, 0), value={}))
             state.update(grants.get(key, {}))
             apply(state, event)
             grants[key] = {k: state[k] for k in ('repair_attempt', 'repair_round', 'retry_authorizations', 'retry_policy') if k in state}
+        elif kind == 'unused_retry_grant_revoked':
+            from radle_job_queue import apply_unused_grant_revocation
+            key = event['key']
+            prior = results.get(key)
+            if ((prior and (prior['status'] != 'pending' or prior['attempt'] != 0))
+                    or key in started or key not in grants):
+                raise ValueError('Recovery refused: revoked grant has prior result')
+            state = dict(status='pending', attempts=manifest.get('initial_attempts', {}).get(key, 0), value={})
+            state.update(grants[key])
+            apply_unused_grant_revocation(state, event)
+            del grants[key]
+        elif kind == 'embedded_error_reclassified':
+            from radle_job_queue import apply_embedded_error_reclassification, verified_embedded_error
+            key = event['key']; prior = results.get(key)
+            if not prior:
+                raise ValueError('Recovery refused: missing blocked response')
+            state = dict(status=prior['status'], attempts=prior['attempt'], value=prior.get('value', {}))
+            code = verified_embedded_error(state, key, journal)
+            apply_embedded_error_reclassification(state, event, code)
+            results[key] = dict(attempt=state['attempts'], status=state['status'], value=state['value'])
         elif kind in {'repair_authorized', 'repair_round2_authorized', 'repair_round3_authorized', 'repair_round4_authorized'}:
             key, attempt = event['key'], event['attempt']
             prior = results.get(key)
@@ -148,7 +171,17 @@ def recover(queue, journal, manifest, output_csv, checkpoint_path, *, validate_o
                 latest[key] = dict(attempt=attempt, status=prior['status'],
                                    value=prior.get('value', {}), snapshot=True)
             continue
-        if kind in {'code_version', 'repair_authorized', 'repair_round2_authorized', 'repair_round3_authorized', 'repair_round4_authorized', 'retry_pass_authorized'}:
+        if kind in {'code_version', 'repair_authorized', 'repair_round2_authorized', 'repair_round3_authorized', 'repair_round4_authorized', 'retry_pass_authorized', 'unused_retry_grant_revoked'}:
+            continue
+        if kind == 'embedded_error_reclassified':
+            key = event['key']; prior = latest.get(key)
+            if key not in states or prior is None:
+                raise ValueError('Recovery refused: missing blocked response')
+            old = dict(status=prior['status'], attempts=prior['attempt'], value=prior.get('value', {}))
+            code = queue.verified_embedded_error(old, key, journal)
+            queue.apply_embedded_error_reclassification(old, event, code)
+            latest[key] = dict(attempt=old['attempts'], status=old['status'], value=old['value'],
+                               reclassified_from=prior['status'])
             continue
         if kind not in {'start', 'result'}:
             raise ValueError('Recovery refused: unsupported journal event')
@@ -172,9 +205,9 @@ def recover(queue, journal, manifest, output_csv, checkpoint_path, *, validate_o
     for key, event in latest.items():
         state = states[key]
         if event['attempt'] == state['attempts']:
-            if event['status'] != state['status']:
+            if event['status'] != state['status'] and event.get('reclassified_from') != state['status']:
                 raise ValueError('Recovery refused: journal/checkpoint status conflict')
-            state['value'] = event['value']
+            state.update(status=event['status'], value=event['value'])
     for key, state in states.items():
         if state['status'] == 'failed' and not state['value'].get('repair_outcome'):
             # Missing outcome evidence must never qualify for another paid repair.
