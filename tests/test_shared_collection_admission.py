@@ -1,0 +1,105 @@
+"""Generic Morning admission must not depend on a model count or model name."""
+import copy
+import json
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import radle_collection_admission as admission
+
+
+class SharedAdmissionTests(unittest.TestCase):
+    def test_preflight_can_smoke_one_selected_addition(self):
+        import radle_collection_preflight as preflight
+        models = [{'name': 'one', 'id': 'vendor/one'}, {'name': 'two', 'id': 'vendor/two'}]
+        self.assertEqual(preflight.select_models(models, ['vendor/two']), [models[1]])
+        with self.assertRaises(ValueError):
+            preflight.select_models(models, ['vendor/missing'])
+
+    def test_synthetic_smoke_rejects_missing_reasoning(self):
+        import radle_collection_preflight as preflight
+        fields = {'Diagnosis_model': 'circle', 'Likert_model': 4, 'Reasoning_Raw_model': ''}
+        with self.assertRaisesRegex(ValueError, 'reasoning'):
+            preflight.validate_smoke_fields(fields, {'name': 'model', 'require_readable_reasoning': True})
+        fields['Reasoning_Raw_model'] = 'A circular shape is visible.'
+        self.assertEqual(preflight.validate_smoke_fields(fields, {'name': 'model', 'require_readable_reasoning': True}), 28)
+
+    def test_morning_uses_shared_config_and_openrouter(self):
+        root = Path(__file__).resolve().parents[1]
+        notebook = json.loads((root / 'notebooks/RadLE_v1_5_Morning.ipynb').read_text(encoding='utf-8'))
+        cells = notebook['cells']
+        self.assertEqual(len(cells), 4)
+        code = '\n'.join(''.join(cell['source']) for cell in cells)
+        for cell in cells:
+            self.assertEqual(cell['cell_type'], 'code')
+            self.assertFalse(cell.get('outputs'))
+            compile(''.join(cell['source']), 'Morning', 'exec')
+        self.assertIn('radle_collection_admission.load_config', code)
+        self.assertIn('userdata.get("OPENROUTER_API_KEY")', code)
+        self.assertIn('key=_openrouter_key', code)
+        self.assertIn('smoke_first=False', code)
+        self.assertIn('reuse_smoke_results=False', code)
+        self.assertNotIn('radle_openrouter_15', code)
+        self.assertNotIn('GeminiOnlyClient', code)
+
+    def test_parent_roster_is_inherited_from_its_contract(self):
+        parent = [{'name': 'existing', 'id': 'vendor/old'}]
+        config = {'new_models': [{'name': 'next', 'id': 'vendor/next'}],
+                  'expected_cases': 200, 'retry_authorization': {'max_pairs': 200}}
+        resolved = admission.with_parent_models(config, parent)
+        self.assertEqual([m['name'] for m in resolved['models']], ['existing', 'next'])
+        resolved['models'][0]['id'] = 'changed'
+        self.assertEqual(parent[0]['id'], 'vendor/old')
+        self.assertNotIn('models', config)
+
+    def test_duplicate_addition_is_rejected(self):
+        config = {'new_models': [{'name': 'existing', 'id': 'vendor/new'}]}
+        with self.assertRaises(ValueError):
+            admission.with_parent_models(config, [{'name': 'existing', 'id': 'vendor/old'}])
+
+    def test_non_zdr_route_is_rejected_when_zdr_becomes_available(self):
+        model = {'name': 'next', 'id': 'vendor/next', 'output_token_parameter': 'max_tokens',
+                 'expected_provider': 'Vendor',
+                 'extra': {'reasoning': {'effort': 'max', 'exclude': False}},
+                 'provider_routing': {'only': ['vendor'], 'allow_fallbacks': False,
+                                      'require_parameters': True, 'data_collection': 'deny'}}
+        config = {'output_cap': 100, 'capabilities': {'vendor/next': {
+            'canonical_id': 'vendor/next-v1', 'reasoning_efforts': ['max', 'high']}}}
+        endpoint = {'tag': 'vendor', 'name': 'Vendor', 'provider_name': 'Vendor', 'status': 0,
+                    'max_completion_tokens': 100,
+                    'supported_parameters': ['reasoning', 'reasoning_effort', 'response_format', 'max_tokens']}
+        data = {'/key': {}, '/models': {'data': [{'id': 'vendor/next', 'canonical_slug': 'vendor/next-v1',
+                'architecture': {'input_modalities': ['text', 'image']},
+                'reasoning': {'supported_efforts': ['max', 'high']}}]},
+                '/models/vendor/next/endpoints': {'data': {'endpoints': [endpoint]}},
+                '/endpoints/zdr': {'data': [{'model_id': 'vendor/next', 'tag': 'other', 'name': 'Other'}]}}
+        def request(url, key=None):
+            return 200, data[url.removeprefix('https://openrouter.ai/api/v1')]
+        with self.assertRaisesRegex(RuntimeError, 'ZDR'):
+            admission.preflight(config, [model], 'fixture', request)
+
+    def test_new_model_is_derived_without_mutating_parent(self):
+        parent = [{'name': 'existing', 'id': 'vendor/old', 'extra': {'reasoning': {'effort': 'high'}}}]
+        new = {'name': 'next', 'id': 'vendor/next', 'extra': {'reasoning': {'effort': 'max'}}}
+        original = copy.deepcopy(parent)
+        config = {'models': copy.deepcopy(parent) + [new], 'expected_cases': 200,
+                  'retry_authorization': {'max_pairs': 200}}
+        selected = admission.added_models(config, parent)
+        self.assertEqual(selected, [new])
+        selected[0]['extra']['reasoning']['effort'] = 'low'
+        self.assertEqual(parent, original)
+        self.assertEqual(new['extra']['reasoning']['effort'], 'max')
+
+    def test_changed_inherited_model_is_rejected(self):
+        parent = [{'name': 'existing', 'id': 'vendor/old'}]
+        config = {'models': [{'name': 'existing', 'id': 'vendor/changed'},
+                             {'name': 'next', 'id': 'vendor/next'}],
+                  'expected_cases': 200, 'retry_authorization': {'max_pairs': 200}}
+        with self.assertRaises(RuntimeError):
+            admission.added_models(config, parent)
+
+
+if __name__ == '__main__':
+    unittest.main()

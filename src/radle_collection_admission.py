@@ -10,7 +10,10 @@ import urllib.error
 def load_config(path):
     from radle_retry_policy import validate
     config = json.loads(Path(path).read_text(encoding='utf-8'))
-    names = [model['name'] for model in config['models']]
+    selected = config.get('new_models', config.get('models', []))
+    if 'new_models' in config and 'models' in config:
+        raise ValueError('Specify new_models or a complete models roster, not both')
+    names = [model['name'] for model in selected]
     if not names or len(set(names)) != len(names):
         raise ValueError('Roster must contain unique model names')
     for key in ('parent_run', 'run_label'):
@@ -24,6 +27,20 @@ def load_config(path):
         raise ValueError('Invalid collection bounds')
     validate(config['retry_authorization'])
     return config
+
+
+def with_parent_models(config, parent_models):
+    """Resolve new additions against the immutable parent without copying its roster into config."""
+    if 'new_models' not in config:
+        return copy.deepcopy(config)
+    parent_names = [model['name'] for model in parent_models]
+    additions = config['new_models']
+    names = parent_names + [model['name'] for model in additions]
+    if len(set(names)) != len(names):
+        raise ValueError('Parent and added model names must be unique')
+    resolved = copy.deepcopy(config)
+    resolved['models'] = copy.deepcopy(parent_models) + copy.deepcopy(additions)
+    return resolved
 
 
 def added_models(config, parent_models):
@@ -75,6 +92,8 @@ def preflight(config, models, key, request=request_json):
         profile = effort_profile(live.get('reasoning') or {})
         if profile['supported_efforts'] != capability['reasoning_efforts']:
             raise RuntimeError(f'{model_id}: reasoning ladder changed')
+        if selected.get('supported_reasoning_efforts', profile['supported_efforts']) != profile['supported_efforts']:
+            raise RuntimeError(f'{model_id}: recorded reasoning ladder differs from live metadata')
         reasoning = selected.get('extra', {}).get('reasoning', {})
         if (reasoning.get('exclude') is not False
                 or (profile['controllable'] and reasoning.get('effort') != profile['initial_effort'])
@@ -105,6 +124,8 @@ def preflight(config, models, key, request=request_json):
                      and row.get('name') == endpoint['name'] for row in zdr)
         if routing.get('zdr') and not listed:
             raise RuntimeError(f'{model_id}: pinned route is not ZDR listed')
+        if not routing.get('zdr') and any(row.get('model_id') == model_id for row in zdr):
+            raise RuntimeError(f'{model_id}: ZDR route available; review the configured provider')
         receipts.append(dict(id=model_id, canonical_id=capability['canonical_id'], endpoint=endpoint,
                              reasoning_profile=profile, zdr_verified=listed))
     return receipts
@@ -126,6 +147,7 @@ def prepare(rb, dataset_root, config, request=request_json, key=None, preflight_
     source_path = source_root / 'collection_contract.json'
     source_bytes = source_path.read_bytes()
     source = json.loads(source_bytes)
+    config = with_parent_models(config, source['models'])
     new_models = added_models(config, source['models'])
     paths = rb.build_run_paths(dataset_root, run_label=config['run_label'], create_dirs=False)
     image_index = rb.build_image_index(paths['master_images_folder'])

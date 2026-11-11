@@ -145,6 +145,27 @@ class ReasoningCeilingTests(unittest.TestCase):
         row = pd.read_csv(fixture.output).iloc[0]
         self.assertEqual(row['Reasoning_Effort_Requested_any_model'], 'xhigh')
         self.assertEqual(json.loads(row['Reasoning_Retry_Metadata_any_model'])['ceiling_hits_before'], 2)
+        import radle_benchmark as benchmark
+        model = dict(fixture.models[0], supported_reasoning_efforts=['max', 'xhigh', 'high'])
+        frame = pd.read_csv(fixture.output, dtype=str, keep_default_na=False)
+        benchmark.assert_openrouter_run_gate(frame, [model], 1,
+            {'any_model': {'vendor/any-model'}}, {'any_model': 'Fixture Provider'},
+            expected_reasoning_rows='all')
+        tampered = frame.copy()
+        decision = json.loads(tampered.loc[0, 'Reasoning_Retry_Metadata_any_model'])
+        decision['ceiling_hits_before'] = 1
+        tampered.loc[0, 'Reasoning_Retry_Metadata_any_model'] = json.dumps(decision)
+        with self.assertRaises(RuntimeError):
+            benchmark.assert_openrouter_run_gate(tampered, [model], 1,
+                {'any_model': {'vendor/any-model'}}, {'any_model': 'Fixture Provider'},
+                expected_reasoning_rows='all')
+        self.assertFalse(benchmark._recorded_stepdown_extra(
+            dict(model, supported_reasoning_efforts=['max', 'xhigh', 'high', 'low']),
+            {'reasoning': {'effort': 'max', 'exclude': False}},
+            {'reasoning': {'effort': 'low', 'exclude': False}},
+            {'Reasoning_Effort_Requested_any_model': 'low', 'Reasoning_Retry_Metadata_any_model': json.dumps({
+                'policy': 'ceiling_stepdown_v1', 'ceiling_hits_before': 2,
+                'previous_effort': 'high', 'selected_effort': 'low', 'changed': True})}))
 
 
 if __name__ == '__main__':

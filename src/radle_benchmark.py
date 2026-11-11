@@ -1,4 +1,5 @@
 import base64
+import copy
 import hashlib
 import json
 import os
@@ -58,6 +59,12 @@ MODELS = [
         "extra": {"reasoning_effort": "high"},
     },
     {
+        "name": "gpt_5_6_sol_pro",
+        "id": "openai/gpt-5.6-sol-pro",
+        "extra": {"reasoning": {"effort": "high"}},
+        "provider_routing": {"only": ["OpenAI"], "allow_fallbacks": False},
+    },
+    {
         "name": "claude_opus_5",
         "id": "claude-opus-5",
         "provider": "anthropic",
@@ -85,6 +92,12 @@ MODELS = [
         "name": "grok_4_3",
         "id": "x-ai/grok-4.3",
         "extra": None,
+    },
+    {
+        "name": "grok_4_5",
+        "id": "x-ai/grok-4.5",
+        "extra": None,
+        "provider_routing": {"only": ["xAI"], "allow_fallbacks": False},
     },
     {
         "name": "ox_alpha",
@@ -1395,6 +1408,10 @@ def uses_native_openai(model):
     return model.get("provider") == "openai"
 
 
+def uses_native_meta(model):
+    return model.get("provider") == "meta_model_api"
+
+
 def uses_native_anthropic(model):
     """Return True for models that should use the native Anthropic Messages API."""
     return model.get("provider") == "anthropic"
@@ -1539,7 +1556,7 @@ def build_api_params(model, content_array, max_output_tokens, universal_temperat
     return api_params
 
 
-def get_api_client(model, client, openai_client, anthropic_client=None, gemini_client=None):
+def get_api_client(model, client, openai_client, anthropic_client=None, gemini_client=None, meta_client=None):
     """Select the appropriate provider client for the given model."""
     if uses_native_anthropic(model):
         if anthropic_client is None:
@@ -1553,6 +1570,10 @@ def get_api_client(model, client, openai_client, anthropic_client=None, gemini_c
         if openai_client is None:
             raise ValueError("openai_client is required for native OpenAI models.")
         return openai_client
+    if uses_native_meta(model):
+        if meta_client is None:
+            raise ValueError("meta_client is required for Meta Model API models.")
+        return meta_client
     return client
 
 
@@ -1892,6 +1913,7 @@ def call_model(
     openai_client=None,
     anthropic_client=None,
     gemini_client=None,
+    meta_client=None,
     max_output_tokens=MAX_OUTPUT_TOKENS,
     universal_temperature=UNIVERSAL_TEMPERATURE,
     max_retries=3,
@@ -1903,7 +1925,7 @@ def call_model(
         max_output_tokens,
         universal_temperature,
     )
-    api_client = get_api_client(model, client, openai_client, anthropic_client, gemini_client)
+    api_client = get_api_client(model, client, openai_client, anthropic_client, gemini_client, meta_client)
 
     response = None
     last_error = "Unknown error occurred before execution"
@@ -2064,9 +2086,15 @@ def extract_result(response, latency, api_params, grok_fallback_used, model):
                 elif hasattr(details, "__dict__"):
                     reasoning_tokens = vars(details).get("reasoning_tokens", 0)
 
-        provider_used = "OpenAI" if uses_native_openai(model) else "UNKNOWN"
+        if uses_native_openai(model):
+            provider_used = "OpenAI"
+        elif uses_native_meta(model):
+            provider_used = "Meta Model API"
+        else:
+            provider_used = "UNKNOWN"
         if (
             not uses_native_openai(model)
+            and not uses_native_meta(model)
             and hasattr(response, "model_extra")
             and response.model_extra
         ):
@@ -2271,6 +2299,7 @@ def run_targeted_repair(
     openai_client=None,
     anthropic_client=None,
     gemini_client=None,
+    meta_client=None,
     repair_backup_interval=CHECKPOINT_CASE_INTERVAL,
     backup_dir=None,
 ):
@@ -2463,7 +2492,7 @@ def run_targeted_repair(
                     client=client,
                     openai_client=openai_client,
                     anthropic_client=anthropic_client,
-                    gemini_client=gemini_client,
+                    gemini_client=gemini_client, meta_client=meta_client,
                     max_output_tokens=max_output_tokens,
                     universal_temperature=universal_temperature,
                 )
@@ -2675,6 +2704,7 @@ def run_benchmark(
     openai_client=None,
     anthropic_client=None,
     gemini_client=None,
+    meta_client=None,
     resume=True,
     backup_dir=None,
     concurrency=None,
@@ -2760,7 +2790,7 @@ def run_benchmark(
                         client=client,
                         openai_client=openai_client,
                         anthropic_client=anthropic_client,
-                        gemini_client=gemini_client,
+                        gemini_client=gemini_client, meta_client=meta_client,
                         max_output_tokens=max_output_tokens,
                         universal_temperature=universal_temperature,
                     )
@@ -3358,6 +3388,40 @@ def _expected_reasoning_min(model_name, expected_cases, expected_reasoning_rows)
     return int(value)
 
 
+def _recorded_stepdown_extra(model, expected_extra, actual_extra, row):
+    """Accept only a recorded, bounded effort reduction; preserve every other request field."""
+    if not isinstance(actual_extra, dict) or not isinstance(expected_extra, dict):
+        return False
+    initial = (expected_extra.get('reasoning') or {}).get('effort')
+    selected = (actual_extra.get('reasoning') or {}).get('effort')
+    levels = model.get('supported_reasoning_efforts', [])
+    if not isinstance(levels, list) or initial not in levels or selected not in levels:
+        return False
+    if levels.index(selected) <= levels.index(initial):
+        return False
+    adjusted = copy.deepcopy(expected_extra)
+    adjusted['reasoning']['effort'] = selected
+    if actual_extra != adjusted:
+        return False
+    name = model['name']
+    try:
+        decision = json.loads(str(row.get('Reasoning_Retry_Metadata_' + name, '')))
+    except (TypeError, ValueError):
+        return False
+    hits = decision.get('ceiling_hits_before')
+    previous = decision.get('previous_effort')
+    if (decision.get('policy') != 'ceiling_stepdown_v1' or type(hits) is not int or hits < 2
+            or decision.get('selected_effort') != selected
+            or str(row.get('Reasoning_Effort_Requested_' + name, '')) != selected
+            or previous not in levels):
+        return False
+    if hits < 1 + levels.index(selected) - levels.index(initial):
+        return False
+    if decision.get('changed') is True:
+        return levels.index(selected) == levels.index(previous) + 1
+    return decision.get('changed') is False and previous == selected
+
+
 def assert_openrouter_run_gate(
     df,
     models,
@@ -3401,12 +3465,13 @@ def assert_openrouter_run_gate(
             raise RuntimeError(f"{label}: wrong returned model for {name}: {sorted(returned.unique())}")
 
         expected_extra = _expected_request_extra(model)
-        for row_number, value in enumerate(df[extra_col], start=1):
+        for row_number, (_, row) in enumerate(df.iterrows(), start=1):
+            value = row[extra_col]
             try:
                 actual_extra = json.loads(str(value))
             except Exception as exc:
                 raise RuntimeError(f"{label}: bad request-extra JSON for {name} row {row_number}: {exc}")
-            if actual_extra != expected_extra:
+            if actual_extra != expected_extra and not _recorded_stepdown_extra(model, expected_extra, actual_extra, row):
                 raise RuntimeError(f"{label}: wrong request extras for {name} row {row_number}: {actual_extra}")
 
         diagnoses = df[diagnosis_col].astype("string").fillna("").str.strip()
@@ -3464,6 +3529,7 @@ def run_repair_cascade_until_clean(
     openai_client=None,
     anthropic_client=None,
     gemini_client=None,
+    meta_client=None,
     max_passes=2,
     expected_case_ids=None,
     max_output_tokens=MAX_OUTPUT_TOKENS,
@@ -3497,7 +3563,7 @@ def run_repair_cascade_until_clean(
             client=client,
             openai_client=openai_client,
             anthropic_client=anthropic_client,
-            gemini_client=gemini_client,
+            gemini_client=gemini_client, meta_client=meta_client,
             image_folder=image_folder,
             input_csv=current_csv,
             output_csv=repair_csv,
@@ -3636,6 +3702,7 @@ def run_autonomous_openrouter_workflow(
     openai_client=None,
     anthropic_client=None,
     gemini_client=None,
+    meta_client=None,
     smoke_first=True,
     smoke_limit=5,
     smoke_run_label=None,
@@ -3692,7 +3759,7 @@ def run_autonomous_openrouter_workflow(
             client=client,
             openai_client=openai_client,
             anthropic_client=anthropic_client,
-            gemini_client=gemini_client,
+            gemini_client=gemini_client, meta_client=meta_client,
             image_folder=smoke_paths["master_images_folder"],
             output_csv=smoke_paths["raw_results_csv"],
             test_limit=smoke_limit,
@@ -3705,7 +3772,7 @@ def run_autonomous_openrouter_workflow(
             client=client,
             openai_client=openai_client,
             anthropic_client=anthropic_client,
-            gemini_client=gemini_client,
+            gemini_client=gemini_client, meta_client=meta_client,
             image_folder=smoke_paths["master_images_folder"],
             raw_csv=smoke_paths["raw_results_csv"],
             repair_csv=smoke_paths["repair_results_csv"],
@@ -3768,7 +3835,7 @@ def run_autonomous_openrouter_workflow(
         client=client,
         openai_client=openai_client,
         anthropic_client=anthropic_client,
-        gemini_client=gemini_client,
+        gemini_client=gemini_client, meta_client=meta_client,
         image_folder=run_paths["master_images_folder"],
         output_csv=run_paths["raw_results_csv"],
         test_limit=None,
@@ -3825,7 +3892,7 @@ def run_autonomous_openrouter_workflow(
         client=client,
         openai_client=openai_client,
         anthropic_client=anthropic_client,
-        gemini_client=gemini_client,
+        gemini_client=gemini_client, meta_client=meta_client,
         image_folder=run_paths["master_images_folder"],
         raw_csv=run_paths["raw_results_csv"],
         repair_csv=run_paths["repair_results_csv"],
