@@ -2,7 +2,7 @@
   "schema": 1,
   "parent_run": "openrouter_17_32k_20261016",
   "run_label": "openrouter_morning_20261111",
-  "contract_release": "codex/radle-shared-morning-20261111",
+  "contract_release": "codex/radle-shared-morning-20261111-v2",
   "expected_cases": 200,
   "output_cap": 32768,
   "concurrency": 1,
