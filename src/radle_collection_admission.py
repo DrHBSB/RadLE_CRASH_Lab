@@ -234,10 +234,21 @@ def prepare(rb, dataset_root, config, request=request_json, key=None, preflight_
 def saved_collection_complete(rb, paths, models, config):
     """Bypass live inference metadata only after a CSV-bound, read-only completion audit."""
     output = Path(paths['raw_results_csv'])
-    checkpoint = Path(str(output) + '.concurrent') / 'checkpoint.json'
+    folder = Path(str(output) + '.concurrent')
+    checkpoint = folder / 'checkpoint.json'
     if not output.exists() or not checkpoint.exists():
         return False
-    result = rb.audit_saved_collection(output, models, config['expected_cases'], config['output_cap'])
+    try:
+        result = rb.audit_saved_collection(output, models, config['expected_cases'], config['output_cap'])
+    except RuntimeError as exc:
+        if (str(exc) != 'Audit checkpoint CSV hash mismatch'
+                or config.get('finalize_private')
+                or not all(path.is_file() for path in (
+                    folder / 'baseline.csv', folder / 'baseline.json', folder / 'queue' / 'events.jsonl'))):
+            raise
+        # The collector validates the frozen baseline and journal under its writer lock.
+        # A stale CSV/checkpoint pair cannot certify completion, but can be replayed.
+        return False
     audit = result.get('final_audit')
     if audit is None or result.get('unresolved_pairs'):
         return False
