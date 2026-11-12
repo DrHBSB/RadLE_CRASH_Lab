@@ -43,9 +43,10 @@ def confirmed_hit(record):
 
 
 class CeilingPolicy:
-    def __init__(self, records=(), catalog=None, catalog_loader=None):
+    def __init__(self, records=(), catalog=None, catalog_loader=None, first_hit_threshold=2):
         self.catalog, self.catalog_loader = catalog, catalog_loader or public_catalog
         self.hits, self.decisions = {}, {}
+        self.first_hit_threshold = first_hit_threshold
         self.lock = threading.Lock()
         for record in records:
             self.observe(record)
@@ -63,6 +64,8 @@ class CeilingPolicy:
             elif attempt == previous[0] and decision != previous[1]:
                 raise ValueError('Conflicting reasoning decisions for one request')
         if not confirmed_hit(record):
+            return
+        if self.first_hit_threshold == 1 and record.get('content_length') != 0:
             return
         response_attempt = record.get('response_attempt')
         if response_attempt is not None and attempt is not None and response_attempt != attempt:
@@ -94,7 +97,7 @@ class CeilingPolicy:
             count = len(self.hits.get(pair, []))
             handled = prior[1]['ceiling_hits_before'] if prior else 0
             selected, reason, supported = current, 'no_new_ceiling_trigger', []
-            if count >= 2 and count > handled:
+            if count >= self.first_hit_threshold and count > handled:
                 if current is None:
                     reason = 'no_explicit_effort_control'
                 else:

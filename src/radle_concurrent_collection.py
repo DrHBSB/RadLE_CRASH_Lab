@@ -702,8 +702,10 @@ def collect(rb, *, client, image_folder, output_csv, models, test_limit=None,
             if (kind == 'retry' and response_metadata.get('content_length') == 0
                     and response_metadata.get('finish_reason') == 'length'
                     and (number(response_metadata.get('completion_tokens')) or 0) >= max_output_tokens):
-                # An identical immediate retry cannot repair a known budget stop.
-                kind = 'terminal'
+                # Direct Morning can use the next ordinary attempt at lower effort.
+                supported = model.get('supported_reasoning_efforts', ())
+                if not direct_morning or reasoning_decision['selected_effort'] not in supported[:-1]:
+                    kind = 'terminal'
                 info = dict(info, reason='output_cap_reached_without_final_answer')
             try:
                 persist(artifacts, identity, 'validated', {'classification': kind,
@@ -746,12 +748,20 @@ def collect(rb, *, client, image_folder, output_csv, models, test_limit=None,
                 history.append(dict(event='baseline_response', case=str(row['Master_Case_ID']), model=name,
                     completion_tokens=row.get('Total_Tokens_Out_' + name), configured_output_cap=max_output_tokens,
                     csv_response_timestamp=row.get('Timestamp_UTC_' + name), response_evidence_source='csv_fields'))
-        ceiling_policy = CeilingPolicy(history)
+        direct_catalog = ({m['id']: {'supported_efforts': m['supported_reasoning_efforts']}
+                           for m in models} if direct_morning else None)
+        ceiling_policy = CeilingPolicy(history, catalog=direct_catalog,
+                                       first_hit_threshold=1 if direct_morning else 2)
         queue_options = dict(concurrency=concurrency, max_attempts=max_attempts,
                              initial_attempts=initial_attempts, contract=contract, stop=stop,
                              resume_blocked=resume_blocked, checkpoint=checkpoint,
                              on_event=progress, heartbeat_seconds=5,
                              selected_keys={j.key for j in jobs if j.model in active_model_names})
+        if direct_morning:
+            queue_options['first_503_seen'] = {
+                queue.encode([row['case'], row['model']]) for row in history
+                if row.get('event') == 'result' and row.get('http_status') == 503
+            }
         if resume_blocked:
             from radle_journal_recovery import recover
             queue_options['journal_recovery'] = lambda journal, manifest: recover(

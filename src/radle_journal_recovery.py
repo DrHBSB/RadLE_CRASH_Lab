@@ -43,15 +43,18 @@ def repair_grants(original, manifest, journal, depth=0):
             for key, state in event['states'].items():
                 grant = grants.get(key, {})
                 if (type(state['attempts']) is not int
-                        or not manifest.get('initial_attempts', {}).get(key, 0) <= state['attempts'] <= grant.get('repair_attempt', manifest['max_attempts'])
+                        or not manifest.get('initial_attempts', {}).get(key, 0) <= state['attempts'] <= grant.get('repair_attempt', manifest['max_attempts'] + grant.get('first_503_replacement', 0))
                         or state['status'] not in {'pending', 'success', 'flagged', 'terminal', 'failed', 'uncertain', 'retry', 'quota', 'blocked', 'rejected'}
-                        or any(state.get(field) != grant.get(field) for field in ('repair_attempt', 'repair_round', 'retry_authorizations', 'retry_policy'))):
+                        or any(state.get(field) != grant.get(field) for field in ('repair_attempt', 'repair_round', 'retry_authorizations', 'retry_policy', 'first_503_replacement'))):
                     raise ValueError('Recovery refused: invalid prior snapshot state')
                 results[key] = dict(attempt=state['attempts'], status=state['status'], value=state.get('value', {}))
         elif kind == 'start':
             started.add(event['key'])
         elif kind == 'result':
             key = event['key']
+            if event.get('first_503_replacement'):
+                from radle_job_queue import record_503_replacement
+                record_503_replacement(grants.setdefault(key, {}), event)
             previous = results.get(key)
             if previous is None or event['attempt'] >= previous['attempt']:
                 results[key] = event
@@ -65,7 +68,7 @@ def repair_grants(original, manifest, journal, depth=0):
                      if prior else dict(status='pending', attempts=manifest.get('initial_attempts', {}).get(key, 0), value={}))
             state.update(grants.get(key, {}))
             apply(state, event)
-            grants[key] = {k: state[k] for k in ('repair_attempt', 'repair_round', 'retry_authorizations', 'retry_policy') if k in state}
+            grants[key] = {k: state[k] for k in ('repair_attempt', 'repair_round', 'retry_authorizations', 'retry_policy', 'first_503_replacement') if k in state}
         elif kind == 'unused_retry_grant_revoked':
             from radle_job_queue import apply_unused_grant_revocation
             key = event['key']
@@ -108,7 +111,7 @@ def repair_grants(original, manifest, journal, depth=0):
                          and event.get('authorization') == {2: '20261010-user-round2', 3: '20261011-user-round3', 4: '20261015-user-round4'}[round_number])
             if not valid:
                 raise ValueError('Recovery refused: unproven repair authorization')
-            grants[key] = dict(repair_attempt=attempt, repair_round=round_number)
+            grants.setdefault(key, {}).update(repair_attempt=attempt, repair_round=round_number)
     return grants
 
 
@@ -133,7 +136,8 @@ def recover(queue, journal, manifest, output_csv, checkpoint_path, *, validate_o
     for key, item in saved.items():
         attempt = item['attempts']
         inherited = manifest.get('initial_attempts', {}).get(key, 0)
-        limit = grants.get(key, {}).get('repair_attempt', manifest['max_attempts'])
+        grant = grants.get(key, {})
+        limit = grant.get('repair_attempt', manifest['max_attempts'] + grant.get('first_503_replacement', 0))
         if (type(attempt) is not int or not inherited <= attempt <= limit
                 or item['status'] not in queue.STATUSES | {'pending'}):
             raise ValueError('Recovery refused: invalid checkpoint state')

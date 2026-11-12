@@ -3,6 +3,9 @@ import hashlib
 import json
 
 
+CAP_FOLLOWUP_ID = 'radle-morning-cap-followup-v1'
+
+
 def validate(policy):
     if (not isinstance(policy, dict) or set(policy) !=
             {'id', 'max_pairs', 'attempts_per_pair', 'spacing_seconds',
@@ -46,6 +49,11 @@ def eligible(state, policy):
         return False
     if status == 'pending' and not policy['include_exhausted']:
         return False
+    if policy['id'] == CAP_FOLLOWUP_ID:
+        decision = (value.get('attempt_history') or {}).get('reasoning_retry') or {}
+        return (status in {'failed', 'terminal'}
+                and value.get('reason') == 'output_cap_reached_without_final_answer'
+                and decision.get('selected_effort') in {'max', 'xhigh', 'high', 'medium'})
     return status in {'failed', 'terminal', 'retry', 'uncertain', 'quota', 'pending'}
 
 

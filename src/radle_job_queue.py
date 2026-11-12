@@ -41,7 +41,16 @@ STATUSES = {"success", "flagged", "retry", "terminal", "quota", "blocked", "unce
 
 def has_attempt(state, max_attempts):
     """Display and scheduling share the same durable attempt bound."""
-    return state['attempts'] < state.get('repair_attempt', max_attempts)
+    return state['attempts'] < state.get('repair_attempt', max_attempts + state.get('first_503_replacement', 0))
+
+
+def record_503_replacement(state, event):
+    if (state.get('first_503_replacement') or event['status'] != 'retry'
+            or event['value'].get('http_status') != 503):
+        raise ValueError('Invalid first HTTP 503 replacement')
+    state['first_503_replacement'] = 1
+    if 'repair_attempt' in state:
+        state['repair_attempt'] += 1
 
 
 def repair_candidate(state, policy, max_attempts):
@@ -215,9 +224,9 @@ def replay(path, manifest):
             for key, restored in event['states'].items():
                 grant = grants.get(key, {})
                 if (type(restored['attempts']) is not int
-                        or not states[key]['attempts'] <= restored['attempts'] <= grant.get('repair_attempt', manifest['max_attempts'])
+                        or not states[key]['attempts'] <= restored['attempts'] <= grant.get('repair_attempt', manifest['max_attempts'] + grant.get('first_503_replacement', 0))
                         or restored['status'] not in STATUSES | {'pending'}
-                        or any(restored.get(field) != grant.get(field) for field in ('repair_attempt', 'repair_round', 'retry_authorizations', 'retry_policy'))):
+                        or any(restored.get(field) != grant.get(field) for field in ('repair_attempt', 'repair_round', 'retry_authorizations', 'retry_policy', 'first_503_replacement'))):
                     raise ValueError('Invalid recovery snapshot state')
             states = event['states']
             continue
@@ -277,6 +286,8 @@ def replay(path, manifest):
                 raise ValueError("Result without its request start")
             if event["status"] not in STATUSES:
                 raise ValueError("Invalid outcome state")
+            if event.get('first_503_replacement'):
+                record_503_replacement(state, event)
             state.update(status=event["status"], value=event["value"], ready_at=event["ready_at"])
         else:
             raise ValueError("Unknown journal event")
@@ -284,7 +295,7 @@ def replay(path, manifest):
 
 
 def run(jobs, call, folder, *, concurrency=2, max_attempts=3, contract=None,
-        stop=None, resume_blocked=False, checkpoint=None, initial_attempts=None, on_event=None, heartbeat_seconds=30, selected_keys=None, repair_once=False, journal_recovery=None, repair_round=1, retry_authorization=None):
+        stop=None, resume_blocked=False, checkpoint=None, initial_attempts=None, on_event=None, heartbeat_seconds=30, selected_keys=None, repair_once=False, journal_recovery=None, repair_round=1, retry_authorization=None, first_503_seen=None):
     """call(job, attempt) makes ONE bounded-time request, with SDK retries disabled.
 
     checkpoint is an optional coordinator callback after each durable result.
@@ -322,6 +333,7 @@ def run(jobs, call, folder, *, concurrency=2, max_attempts=3, contract=None,
     folder.mkdir(parents=True, exist_ok=True)
     journal = folder / "events.jsonl"
     stop = stop or threading.Event()
+    seen_503 = set(first_503_seen or ())
     with graceful_interrupt(stop), writer_lock(folder):
         try:
             states = replay(journal, manifest)
@@ -374,7 +386,8 @@ def run(jobs, call, folder, *, concurrency=2, max_attempts=3, contract=None,
             recovery = []
         allowed = {"pending", "retry"} | ({"quota", "blocked"} if resume_blocked else set())
         pending = [key for key, state in states.items()
-                   if key in selected and state["status"] in allowed and state["attempts"] < max_attempts]
+                   if key in selected and state["status"] in allowed
+                   and state["attempts"] < max_attempts + state.get('first_503_replacement', 0)]
         finalized = []
         if repair_once or retry_authorization is not None:
             for key, state in states.items():
@@ -517,6 +530,12 @@ def run(jobs, call, folder, *, concurrency=2, max_attempts=3, contract=None,
                             policy = dict(updated_at=time.time(), until=pacing[model]['until'], limited=False)
                             pacing[model] = policy
                             outcome.value = dict(outcome.value, model_pacing=policy)
+                        replacement = (first_503_seen is not None and key not in seen_503
+                                       and not state.get('first_503_replacement')
+                                       and outcome.status == 'retry' and outcome.value.get('http_status') == 503)
+                        if replacement:
+                            record_503_replacement(state, dict(status=outcome.status, value=outcome.value))
+                            seen_503.add(key)
                         if retry_authorization is not None and outcome.status in {'terminal', 'retry'}:
                             outcome.retry_after = max(outcome.retry_after, retry_authorization['spacing_seconds'])
                             if state['attempts'] < state['repair_attempt']:
@@ -528,12 +547,15 @@ def run(jobs, call, folder, *, concurrency=2, max_attempts=3, contract=None,
                             if outcome.status == 'uncertain':
                                 value['remote_outcome_unknown'] = True
                             outcome = Outcome('failed', value, outcome.retry_after)
-                        if outcome.status == "retry" and state["attempts"] >= state.get('repair_attempt', max_attempts):
+                        if outcome.status == "retry" and not has_attempt(state, max_attempts):
                             outcome.status = "terminal"
                         ready_at = time.time() + outcome.retry_after
-                        append(journal, {"type": "result", "key": key,
+                        event = {"type": "result", "key": key,
                                          "attempt": state["attempts"], "status": outcome.status,
-                                         "value": outcome.value, "ready_at": ready_at})
+                                         "value": outcome.value, "ready_at": ready_at}
+                        if replacement:
+                            event['first_503_replacement'] = True
+                        append(journal, event)
                         state.update(status=outcome.status, value=outcome.value, ready_at=ready_at)
                         del active[future]
                         if key in recovery:
