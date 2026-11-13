@@ -1,16 +1,16 @@
 {
   "schema": 1,
-  "parent_run": "openrouter_17_32k_20261016",
-  "run_label": "openrouter_morning_20261111",
-  "contract_release": "codex/radle-shared-morning-20261111-v2",
+  "parent_run": "openrouter_morning_20261111",
+  "run_label": "gemini_hydrogen_direct_20261113",
+  "contract_release": "codex/radle-morning-hydrogen-direct-20261113",
   "expected_cases": 200,
   "output_cap": 32768,
   "concurrency": 1,
   "ordinary_attempts": 2,
   "automatic_repair": true,
   "retry_authorization": {
-    "id": "radle-morning-two-repairs-20261111",
-    "max_pairs": 400,
+    "id": "radle-hydrogen-direct-two-repairs-20261113",
+    "max_pairs": 200,
     "attempts_per_pair": 2,
     "spacing_seconds": 60,
     "include_uncertain": false,
@@ -18,55 +18,47 @@
     "include_exhausted": true
   },
   "capabilities": {
-    "anthropic/claude-fable-5.2": {
-      "canonical_id": "anthropic/claude-fable-5.2-20261109",
-      "reasoning_efforts": ["max", "xhigh", "high", "medium", "low"]
-    },
-    "google/gemini-4-carbon": {
-      "canonical_id": "google/gemini-4-carbon-20261110",
-      "reasoning_efforts": ["high", "medium", "low"]
+    "google/gemini-4-hydrogen": {
+      "canonical_id": "google/gemini-4-hydrogen",
+      "reasoning_efforts": [
+        "high",
+        "medium",
+        "low"
+      ]
     }
   },
   "new_models": [
     {
-      "name": "claude_fable_5_2",
-      "id": "anthropic/claude-fable-5.2",
+      "name": "gemini_4_hydrogen_direct",
+      "id": "google/gemini-4-hydrogen",
       "provider": "openrouter",
       "max_transport_attempts": 1,
       "omit_sampling": true,
       "require_readable_reasoning": true,
-      "supported_reasoning_efforts": ["max", "xhigh", "high", "medium", "low"],
-      "output_token_parameter": "max_tokens",
-      "expected_provider": "Anthropic",
-      "expected_returned_model_ids": ["anthropic/claude-fable-5.2", "anthropic/claude-fable-5.2-20261109"],
-      "extra": {
-        "reasoning": {"effort": "max", "exclude": false},
-        "response_format": {"type": "json_object"}
-      },
-      "provider_routing": {
-        "only": ["anthropic"],
-        "allow_fallbacks": false,
-        "require_parameters": true,
-        "data_collection": "deny"
-      }
-    },
-    {
-      "name": "gemini_4_carbon",
-      "id": "google/gemini-4-carbon",
-      "provider": "openrouter",
-      "max_transport_attempts": 1,
-      "omit_sampling": true,
-      "require_readable_reasoning": true,
-      "supported_reasoning_efforts": ["high", "medium", "low"],
+      "supported_reasoning_efforts": [
+        "high",
+        "medium",
+        "low"
+      ],
       "output_token_parameter": "max_tokens",
       "expected_provider": "Google",
-      "expected_returned_model_ids": ["google/gemini-4-carbon", "google/gemini-4-carbon-20261110"],
+      "expected_returned_model_ids": [
+        "google/gemini-4-hydrogen",
+        "google/gemini-4-hydrogen"
+      ],
       "extra": {
-        "reasoning": {"effort": "high", "exclude": false},
-        "response_format": {"type": "json_object"}
+        "reasoning": {
+          "effort": "high",
+          "exclude": false
+        },
+        "response_format": {
+          "type": "json_object"
+        }
       },
       "provider_routing": {
-        "only": ["google-vertex/eu"],
+        "only": [
+          "google-vertex/eu"
+        ],
         "allow_fallbacks": false,
         "require_parameters": true,
         "data_collection": "deny",

@@ -10,6 +10,7 @@ GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/'
 ROUTES = {
     'anthropic/claude-fable-5.2': ('anthropic_direct', ANTHROPIC_ID, 'Anthropic'),
     'google/gemini-4-carbon': ('google_gemini_direct', GEMINI_ID, 'Google AI Studio'),
+    'google/gemini-4-hydrogen': ('google_gemini_direct', 'gemini-4-hydrogen', 'Google AI Studio'),
 }
 SCHEMA = {
     'type': 'object',
@@ -38,11 +39,11 @@ class DirectMorningClient:
 
     def __init__(self, anthropic_key, gemini_key):
         from anthropic import Anthropic
-        if not anthropic_key or not gemini_key:
-            raise ValueError('Enable ANTHROPIC_API_KEY and GEMINI_API_KEY for Morning')
+        if not anthropic_key and not gemini_key:
+            raise ValueError('Enable the provider key required by the selected models')
         self._keys = (anthropic_key, gemini_key)
-        self._anthropic = Anthropic(api_key=anthropic_key, max_retries=0, timeout=600,
-                                    base_url='https://api.anthropic.com')
+        self._anthropic = (Anthropic(api_key=anthropic_key, max_retries=0, timeout=600,
+                                     base_url='https://api.anthropic.com') if anthropic_key else None)
         self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.create))
 
     @property
@@ -54,8 +55,10 @@ class DirectMorningClient:
             raise ValueError('Direct Morning uses one provider request per attempt')
         return self
 
-    def _gemini(self, payload=None):
-        path = 'models/' + GEMINI_ID + (':generateContent' if payload is not None else '')
+    def _gemini(self, payload=None, native=GEMINI_ID):
+        if not self._keys[1]:
+            raise ValueError('GEMINI_API_KEY is required')
+        path = 'models/' + native + (':generateContent' if payload is not None else '')
         data = None if payload is None else json.dumps(payload).encode()
         request = Request(GEMINI_BASE + path, data=data, headers={'Content-Type': 'application/json'})
         request.add_unredirected_header('x-goog-api-key', self._keys[1])
@@ -70,10 +73,12 @@ class DirectMorningClient:
         for model in models:
             transport, native, _ = ROUTES[model['id']]
             if transport == 'anthropic_direct':
+                if self._anthropic is None:
+                    raise ValueError('ANTHROPIC_API_KEY is required')
                 metadata = self._anthropic.models.retrieve(native, timeout=30)
                 valid = metadata.id == native
             else:
-                metadata = self._gemini()
+                metadata = self._gemini(native=native)
                 valid = (metadata.get('name') == 'models/' + native
                          and 'generateContent' in metadata.get('supportedGenerationMethods', [])
                          and metadata.get('thinking') is True
@@ -119,7 +124,9 @@ class DirectMorningClient:
             payload = dict(contents=[dict(role='user', parts=parts)],
                            generationConfig=dict(maxOutputTokens=cap, responseMimeType='application/json',
                                                  thinkingConfig=dict(thinkingLevel=effort.upper(), includeThoughts=True)))
-            returned = [native, 'models/' + native, native + '-20261110']
+            returned = [native, 'models/' + native]
+            if native == GEMINI_ID:
+                returned.append(native + '-20261110')
         actual = dict(model, expected_provider=provider, expected_returned_model_ids=returned)
         return actual, dict(model=native, native_payload=payload,
                             extra_body=dict(transport=transport, reasoning=dict(effort=effort, exclude=False),
@@ -138,8 +145,8 @@ class DirectMorningClient:
             return normalized(raw, raw.get('id'), raw.get('model'), 'Anthropic', extra_body['transport'],
                               answer, thought, usage.get('input_tokens'), usage.get('output_tokens'),
                               reasoning_tokens, finish, {'end_turn', 'stop_sequence'}, {'max_tokens'}, {'refusal'})
-        if model == GEMINI_ID and extra_body['transport'] == 'google_gemini_direct':
-            raw = self._gemini(native_payload)
+        if model in {route[1] for route in ROUTES.values() if route[0] == 'google_gemini_direct'} and extra_body['transport'] == 'google_gemini_direct':
+            raw = self._gemini(native_payload) if model == GEMINI_ID else self._gemini(native_payload, native=model)
             candidate = (raw.get('candidates') or [{}])[0]
             parts = (candidate.get('content') or {}).get('parts') or []
             answer = ''.join(p.get('text', '') for p in parts if not p.get('thought'))
