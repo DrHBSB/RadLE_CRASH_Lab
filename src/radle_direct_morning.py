@@ -1,4 +1,4 @@
-"""Native Anthropic and Gemini routes for the two Morning additions."""
+"""Native Anthropic and Gemini routes for Morning additions."""
 import json
 from types import SimpleNamespace
 from urllib.error import HTTPError
@@ -11,6 +11,7 @@ ROUTES = {
     'anthropic/claude-fable-5.2': ('anthropic_direct', ANTHROPIC_ID, 'Anthropic'),
     'google/gemini-4-carbon': ('google_gemini_direct', GEMINI_ID, 'Google AI Studio'),
     'google/gemini-4-hydrogen': ('google_gemini_direct', 'gemini-4-hydrogen', 'Google AI Studio'),
+    'google/gemini-4-neon': ('google_gemini_direct', 'gemini-4-neon', 'Google AI Studio'),
 }
 SCHEMA = {
     'type': 'object',

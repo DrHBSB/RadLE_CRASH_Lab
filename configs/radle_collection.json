@@ -1,16 +1,16 @@
 {
   "schema": 1,
-  "parent_run": "openrouter_morning_20261111",
-  "run_label": "gemini_hydrogen_direct_20261113",
-  "contract_release": "codex/radle-morning-hydrogen-direct-20261113",
+  "parent_run": "gemini_hydrogen_direct_20261113",
+  "run_label": "gemini_hydrogen_neon_xhigh_direct_20261120",
+  "contract_release": "codex/radle-morning-hydrogen-neon-xhigh-20261120",
   "expected_cases": 200,
   "output_cap": 32768,
   "concurrency": 1,
   "ordinary_attempts": 2,
   "automatic_repair": true,
   "retry_authorization": {
-    "id": "radle-hydrogen-direct-two-repairs-20261113",
-    "max_pairs": 200,
+    "id": "radle-hydrogen-neon-xhigh-two-repairs-20261120",
+    "max_pairs": 400,
     "attempts_per_pair": 2,
     "spacing_seconds": 60,
     "include_uncertain": false,
@@ -21,6 +21,16 @@
     "google/gemini-4-hydrogen": {
       "canonical_id": "google/gemini-4-hydrogen",
       "reasoning_efforts": [
+        "xhigh",
+        "high",
+        "medium",
+        "low"
+      ]
+    },
+    "google/gemini-4-neon": {
+      "canonical_id": "google/gemini-4-neon",
+      "reasoning_efforts": [
+        "xhigh",
         "high",
         "medium",
         "low"
@@ -29,40 +39,61 @@
   },
   "new_models": [
     {
-      "name": "gemini_4_hydrogen_direct",
+      "name": "gemini_4_hydrogen_xhigh_direct",
       "id": "google/gemini-4-hydrogen",
       "provider": "openrouter",
       "max_transport_attempts": 1,
       "omit_sampling": true,
       "require_readable_reasoning": true,
       "supported_reasoning_efforts": [
+        "xhigh",
         "high",
         "medium",
         "low"
       ],
       "output_token_parameter": "max_tokens",
-      "expected_provider": "Google",
+      "expected_provider": "Google AI Studio",
       "expected_returned_model_ids": [
-        "google/gemini-4-hydrogen",
-        "google/gemini-4-hydrogen"
+        "gemini-4-hydrogen",
+        "models/gemini-4-hydrogen"
       ],
       "extra": {
         "reasoning": {
-          "effort": "high",
+          "effort": "xhigh",
           "exclude": false
         },
         "response_format": {
           "type": "json_object"
         }
-      },
-      "provider_routing": {
-        "only": [
-          "google-vertex/eu"
-        ],
-        "allow_fallbacks": false,
-        "require_parameters": true,
-        "data_collection": "deny",
-        "zdr": true
+      }
+    },
+    {
+      "name": "gemini_4_neon_xhigh_direct",
+      "id": "google/gemini-4-neon",
+      "provider": "openrouter",
+      "max_transport_attempts": 1,
+      "omit_sampling": true,
+      "require_readable_reasoning": true,
+      "supported_reasoning_efforts": [
+        "xhigh",
+        "high",
+        "medium",
+        "low"
+      ],
+      "output_token_parameter": "max_tokens",
+      "expected_provider": "Google AI Studio",
+      "expected_returned_model_ids": [
+        "gemini-4-neon",
+        "models/gemini-4-neon"
+      ],
+      "extra": {
+        "reasoning": {
+          "effort": "xhigh",
+          "exclude": false
+        },
+        "response_format": {
+          "type": "json_object"
+        }
       }
     }
   ],

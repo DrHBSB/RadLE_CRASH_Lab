@@ -4,6 +4,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
@@ -11,6 +12,58 @@ import radle_collection_admission as admission
 
 
 class SharedAdmissionTests(unittest.TestCase):
+    def test_direct_smoke_captures_both_xhigh_models(self):
+        from radle_direct_morning import DirectMorningClient
+        import radle_collection_preflight as preflight
+
+        root = Path(__file__).resolve().parents[1]
+        config = admission.load_config(root / 'configs/radle_collection.json')
+        parent = [{'name': 'gemini_4_hydrogen_direct', 'id': 'google/gemini-4-hydrogen'}]
+        models = admission.added_models(admission.with_parent_models(config, parent), parent)
+        self.assertEqual([model['name'] for model in models],
+                         ['gemini_4_hydrogen_xhigh_direct', 'gemini_4_neon_xhigh_direct'])
+        self.assertEqual(config['parent_run'], 'gemini_hydrogen_direct_20261113')
+        self.assertEqual(config['retry_authorization']['max_pairs'], 400)
+
+        def respond(payload, *, native):
+            generation = payload['generationConfig']
+            self.assertEqual(generation, {'maxOutputTokens': 32768, 'responseMimeType': 'application/json',
+                                         'thinkingConfig': {'thinkingLevel': 'XHIGH', 'includeThoughts': True}})
+            self.assertEqual(payload['contents'][0]['parts'][1]['inlineData']['mimeType'], 'image/png')
+            return {
+                'responseId': 'fixture-' + native,
+                'modelVersion': native,
+                'candidates': [{'finishReason': 'STOP', 'content': {'parts': [
+                    {'thought': True, 'text': 'The boundary is round.'},
+                    {'text': '{"diagnosis":"circle","likert_score":4}'},
+                ]}}],
+                'usageMetadata': {'promptTokenCount': 31, 'candidatesTokenCount': 11, 'thoughtsTokenCount': 17},
+            }
+
+        client = DirectMorningClient(None, 'fixture-key')
+        with patch.object(client, '_gemini', side_effect=respond) as generate:
+            receipts = preflight.direct_smoke(models, client, config['output_cap'])
+        self.assertEqual(sorted(call.kwargs['native'] for call in generate.call_args_list),
+                         ['gemini-4-hydrogen', 'gemini-4-neon'])
+        self.assertEqual([receipt['reasoning_tokens'] for receipt in receipts], [17, 17])
+        self.assertEqual([receipt['completion_tokens'] for receipt in receipts], [28, 28])
+        self.assertTrue(all(receipt['pass'] and receipt['requested_effort'] == 'xhigh' for receipt in receipts))
+
+        def respond_with_hydrogen_cap(payload, *, native):
+            response = respond(payload, native=native)
+            if native == 'gemini-4-hydrogen':
+                response['candidates'] = [{'finishReason': 'MAX_TOKENS'}]
+                response['usageMetadata'] = {'promptTokenCount': 31, 'thoughtsTokenCount': 32768}
+            return response
+
+        with patch.object(client, '_gemini', side_effect=respond_with_hydrogen_cap):
+            hydrogen, neon = preflight.direct_smoke(models, client, config['output_cap'])
+        self.assertFalse(hydrogen['pass'])
+        self.assertEqual(hydrogen['finish_reason'], 'MAX_TOKENS')
+        self.assertEqual(hydrogen['native_usage']['thoughtsTokenCount'], 32768)
+        self.assertTrue(hydrogen['response_sha256'])
+        self.assertTrue(neon['pass'])
+
     def test_preflight_can_smoke_one_selected_addition(self):
         import radle_collection_preflight as preflight
         models = [{'name': 'one', 'id': 'vendor/one'}, {'name': 'two', 'id': 'vendor/two'}]
