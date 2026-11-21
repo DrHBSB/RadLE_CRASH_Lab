@@ -41,7 +41,7 @@ def eligible(state, policy):
     value = state.get('value', {})
     status = state['status']
     authorizations = state.get('retry_authorizations', [])
-    if (policy['id'] in authorizations or TIMEOUT_REPLACEMENT_ID in authorizations
+    if (policy['id'] in authorizations
             or status in {'success', 'flagged', 'rejected', 'blocked'}
             or value.get('repair_outcome') in {'rejected', 'blocked'}):
         return False
@@ -51,6 +51,19 @@ def eligible(state, policy):
         return False
     if status == 'pending' and not policy['include_exhausted']:
         return False
+    if TIMEOUT_REPLACEMENT_ID in authorizations:
+        # A consumed timeout grant can transition only to one verified cap repair.
+        from radle_reasoning_ceiling import confirmed_hit
+        history = value.get('attempt_history') or {}
+        metadata = value.get('response_metadata') or {}
+        if (policy['id'] != CAP_FOLLOWUP_ID or policy['attempts_per_pair'] != 1
+                or state['attempts'] != 2 or status != 'failed'
+                or value.get('remote_outcome_unknown') or not value.get('response_received')
+                or not value.get('response_receipt') or history.get('collection_attempt') != 2
+                or metadata.get('content_length') != 0 or metadata.get('finish_reason') != 'length'
+                or not confirmed_hit(dict(metadata, event='result', http_status=value.get('http_status'),
+                                          configured_output_cap=history.get('max_output_tokens')))):
+            return False
     if policy['id'] == TIMEOUT_REPLACEMENT_ID:
         return (policy['attempts_per_pair'] == 1
                 and status == 'uncertain' and state['attempts'] == 1

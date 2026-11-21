@@ -87,6 +87,71 @@ class RetryPolicyTests(unittest.TestCase):
                                    max_attempts=2, resume_blocked=True,
                                    retry_authorization=settings)['calls'], 0)
 
+    def test_timeout_cap_chain_steps_down_once_across_resume(self):
+        from radle_attempt_artifacts import new_identity, persist, response_metadata
+        from radle_attempt_ledger import read_ledger
+        from radle_reasoning_ceiling import CeilingPolicy
+
+        cap = 32768
+        model = dict(id='model', name='model', extra={'reasoning': {'effort': 'xhigh'}})
+        timeout = dict(execution_stage='request_error', error_type='TimeoutError',
+                       http_status=None, error_receipt={'stage': 'request_error'})
+        replacement_policy = dict(self.settings(policy.TIMEOUT_REPLACEMENT_ID),
+                                  attempts_per_pair=1, include_exhausted=False)
+        cap_policy = dict(replacement_policy, id=policy.CAP_FOLLOWUP_ID, include_uncertain=False)
+        for final in (q.Outcome('success', {}), q.Outcome('retry', {'http_status': 503})):
+            with self.subTest(final=final.status), tempfile.TemporaryDirectory() as folder:
+                queue_dir = Path(folder) / 'queue'
+                jobs, _ = self.seed(queue_dir, 'uncertain', timeout)
+                job, = jobs
+                catalog = {'model': {'supported_efforts': ['xhigh', 'high', 'medium', 'low']}}
+
+                def replace(_, attempt):
+                    _, decision = CeilingPolicy(catalog=catalog, first_hit_threshold=1).choose(
+                        model, job.case, attempt, cap)
+                    response = dict(choices=[{'finish_reason': 'length', 'message': {'content': ''}}],
+                                    usage={'completion_tokens': cap})
+                    receipt = persist(Path(folder) / 'attempt_artifacts',
+                                      new_identity(job.case, job.model, attempt, {}),
+                                      'response_received', response)
+                    return q.Outcome('retry', dict(
+                        reason='output_cap_reached_without_final_answer', response_received=True,
+                        response_receipt=receipt, response_metadata=response_metadata(response),
+                        attempt_history=dict(collection_attempt=attempt, max_output_tokens=cap,
+                                             reasoning_retry=decision)))
+
+                capped = q.run(jobs, replace, queue_dir, max_attempts=1, resume_blocked=True,
+                               retry_authorization=replacement_policy)
+                state = capped['states'][job.key]
+                self.assertEqual((state['status'], state['attempts']), ('failed', 2))
+                self.assertFalse(policy.eligible(state, self.settings()))
+                self.assertFalse(policy.eligible(dict(state, value=dict(state['value'], response_received=False)),
+                                                 cap_policy))
+                journal = queue_dir / 'events.jsonl'
+                with journal.open(encoding='utf-8') as stream:
+                    manifest = json.loads(next(stream))
+                history = read_ledger(journal, manifest)
+
+                def step_down(_, attempt):
+                    ceiling = CeilingPolicy(history, catalog=catalog, first_hit_threshold=1)
+                    _, decision = ceiling.choose(model, job.case, attempt, cap)
+                    self.assertEqual((attempt, decision['selected_effort'], decision['max_output_tokens']),
+                                     (3, 'high', cap))
+                    return final
+
+                after_spacing = time.time() + cap_policy['spacing_seconds'] + 1
+                with patch.object(q.time, 'time', return_value=after_spacing):
+                    repaired = q.run(jobs, step_down, queue_dir, max_attempts=1, resume_blocked=True,
+                                     retry_authorization=cap_policy, first_503_seen=set())
+                state = repaired['states'][job.key]
+                self.assertEqual((state['attempts'], state['repair_attempt']), (3, 3))
+                self.assertEqual(state['retry_authorizations'],
+                                 [policy.TIMEOUT_REPLACEMENT_ID, policy.CAP_FOLLOWUP_ID])
+                for settings in (None, self.settings(), replacement_policy, cap_policy):
+                    again = q.run(jobs, lambda *_: self.fail('fourth request'), queue_dir,
+                                  max_attempts=1, resume_blocked=True, retry_authorization=settings)
+                    self.assertEqual(again['calls'], 0)
+
     def test_undispatched_timeout_grant_does_not_overwrite_original_outcome(self):
         with tempfile.TemporaryDirectory() as folder:
             error = dict(execution_stage='request_error', error_type='TimeoutError',

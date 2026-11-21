@@ -537,6 +537,7 @@ def run(jobs, call, folder, *, concurrency=2, max_attempts=3, contract=None,
                             outcome.value = dict(outcome.value, model_pacing=policy)
                         replacement = (allow_503_replacement and key not in seen_503
                                        and not state.get('first_503_replacement')
+                                       and TIMEOUT_REPLACEMENT_ID not in state.get('retry_authorizations', ())
                                        and outcome.status == 'retry' and outcome.value.get('http_status') == 503)
                         if replacement:
                             record_503_replacement(state, dict(status=outcome.status, value=outcome.value))
