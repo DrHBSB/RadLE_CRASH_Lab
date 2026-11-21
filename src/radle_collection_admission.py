@@ -21,6 +21,11 @@ def load_config(path):
             raise ValueError('Run labels must be single directory names')
     if config['parent_run'] == config['run_label']:
         raise ValueError('Admission must preserve its parent run')
+    backup = config.get('required_parent_backup')
+    if backup is not None and (not isinstance(backup, str)
+                               or not backup.startswith('results_BACKUP_')
+                               or not backup.endswith('.csv') or '/' in backup or '\\' in backup):
+        raise ValueError('Invalid required parent backup name')
     if (type(config['expected_cases']) is not int or config['expected_cases'] < 1
             or config['ordinary_attempts'] != 2 or config['output_cap'] < 1
             or config['concurrency'] != 1):
@@ -174,6 +179,9 @@ def prepare(rb, dataset_root, config, request=request_json, key=None, preflight_
     parent_receipt = source_root / 'cohort_admission.json'
     if parent_receipt.exists():
         source_files['admission'] = parent_receipt
+    required_backup = config.get('required_parent_backup')
+    if required_backup:
+        source_files['recovery_backup'] = source_csv.parent / 'backups' / required_backup
     def hashes():
         return {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in source_files.items()}
     routes = None
@@ -190,8 +198,12 @@ def prepare(rb, dataset_root, config, request=request_json, key=None, preflight_
             raise RuntimeError('Incomplete cohort admission; review before reinitializing')
         routes = live_preflight()
         before = hashes()
+        if required_backup and before['results'] != before['recovery_backup']:
+            raise RuntimeError('Parent results differ from the required recovery backup')
         # This validates the CSV-bound journal/checkpoint without changing parent bytes.
         audit = rb.audit_saved_collection(source_csv, source['models'], config['expected_cases'], config['output_cap'])
+        if required_backup and audit['unresolved_pairs']:
+            raise RuntimeError('Required parent collection still has unresolved requests')
         if before != hashes():
             raise RuntimeError('Parent changed during admission audit')
         if set(audit['final_df']['Master_Case_ID'].astype(str)) != expected:

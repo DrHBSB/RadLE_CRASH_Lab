@@ -16,14 +16,13 @@ class SharedAdmissionTests(unittest.TestCase):
         from radle_direct_morning import DirectMorningClient
         import radle_collection_preflight as preflight
 
-        root = Path(__file__).resolve().parents[1]
-        config = admission.load_config(root / 'configs/radle_collection.json')
-        parent = [{'name': 'gemini_4_hydrogen_direct', 'id': 'google/gemini-4-hydrogen'}]
-        models = admission.added_models(admission.with_parent_models(config, parent), parent)
-        self.assertEqual([model['name'] for model in models],
-                         ['gemini_4_hydrogen_xhigh_direct', 'gemini_4_neon_xhigh_direct'])
-        self.assertEqual(config['parent_run'], 'gemini_hydrogen_direct_20261113')
-        self.assertEqual(config['retry_authorization']['max_pairs'], 400)
+        models = [dict(name=f'gemini_4_{name}_xhigh_direct', id=f'google/gemini-4-{name}',
+                       supported_reasoning_efforts=['xhigh', 'high', 'medium', 'low'],
+                       expected_provider='Google AI Studio',
+                       expected_returned_model_ids=[f'gemini-4-{name}', f'models/gemini-4-{name}'],
+                       require_readable_reasoning=True, omit_sampling=True,
+                       extra={'reasoning': {'effort': 'xhigh', 'exclude': False}})
+                  for name in ('hydrogen', 'neon')]
 
         def respond(payload, *, native):
             generation = payload['generationConfig']
@@ -42,7 +41,7 @@ class SharedAdmissionTests(unittest.TestCase):
 
         client = DirectMorningClient(None, 'fixture-key')
         with patch.object(client, '_gemini', side_effect=respond) as generate:
-            receipts = preflight.direct_smoke(models, client, config['output_cap'])
+            receipts = preflight.direct_smoke(models, client, 32768)
         self.assertEqual(sorted(call.kwargs['native'] for call in generate.call_args_list),
                          ['gemini-4-hydrogen', 'gemini-4-neon'])
         self.assertEqual([receipt['reasoning_tokens'] for receipt in receipts], [17, 17])
@@ -57,7 +56,7 @@ class SharedAdmissionTests(unittest.TestCase):
             return response
 
         with patch.object(client, '_gemini', side_effect=respond_with_hydrogen_cap):
-            hydrogen, neon = preflight.direct_smoke(models, client, config['output_cap'])
+            hydrogen, neon = preflight.direct_smoke(models, client, 32768)
         self.assertFalse(hydrogen['pass'])
         self.assertEqual(hydrogen['finish_reason'], 'MAX_TOKENS')
         self.assertEqual(hydrogen['native_usage']['thoughtsTokenCount'], 32768)
@@ -79,7 +78,9 @@ class SharedAdmissionTests(unittest.TestCase):
         fields['Reasoning_Raw_model'] = 'A circular shape is visible.'
         self.assertEqual(preflight.validate_smoke_fields(fields, {'name': 'model', 'require_readable_reasoning': True}), 28)
 
-    def test_morning_uses_shared_config_and_direct_providers(self):
+    def test_morning_uses_gpt62_openrouter_collection(self):
+        import radle_benchmark as rb
+
         root = Path(__file__).resolve().parents[1]
         notebook = json.loads((root / 'notebooks/RadLE_v1_5_Morning.ipynb').read_text(encoding='utf-8'))
         cells = notebook['cells']
@@ -90,14 +91,34 @@ class SharedAdmissionTests(unittest.TestCase):
             self.assertFalse(cell.get('outputs'))
             compile(''.join(cell['source']), 'Morning', 'exec')
         self.assertIn('radle_collection_admission.load_config', code)
-        self.assertIn('userdata.get("ANTHROPIC_API_KEY")', code)
-        self.assertIn('userdata.get("GEMINI_API_KEY")', code)
-        self.assertIn('preflight_transport=collection_client', code)
-        self.assertNotIn('OPENROUTER_API_KEY', code)
+        self.assertIn('userdata.get("OPENROUTER_API_KEY")', code)
+        self.assertIn('check_openrouter_funds(collection_client)', code)
+        self.assertIn('key=collection_client.api_key', code)
+        self.assertIn('allow_missing_reasoning=CONFIG.get("allow_missing_reasoning", False)', code)
         self.assertIn('smoke_first=False', code)
         self.assertIn('reuse_smoke_results=False', code)
         self.assertNotIn('radle_openrouter_15', code)
         self.assertNotIn('GeminiOnlyClient', code)
+        config = admission.load_config(root / 'configs/radle_collection.json')
+        self.assertIn(config['contract_release'], code)
+        self.assertEqual(config['parent_run'], 'gemini_hydrogen_neon_xhigh_direct_20261120')
+        self.assertEqual(config['required_parent_backup'], 'results_BACKUP_0056.csv')
+        self.assertFalse(config['automatic_repair'])
+        self.assertTrue(config['allow_missing_reasoning'])
+        self.assertEqual(config['transport'], 'openrouter')
+        parent = [{'name': 'gemini_4_neon_xhigh_direct', 'id': 'google/gemini-4-neon'}]
+        models = admission.added_models(admission.with_parent_models(config, parent), parent)
+        self.assertEqual({m['id'] for m in models}, {'openai/gpt-6.2-sol-pro', 'openai/gpt-6.2-astra'})
+        self.assertEqual(config['expected_cases'] * len(models), 400)
+        for model in models:
+            params = rb.build_api_params(model, [{'type': 'text', 'text': 'fixture'}], config['output_cap'], .01)
+            self.assertEqual(params['max_completion_tokens'], 32768)
+            self.assertNotIn('temperature', params)
+            self.assertEqual(params['extra_body']['reasoning'], {'effort': 'max', 'exclude': False})
+            self.assertEqual(params['extra_body']['provider'], {
+                'only': ['azure'], 'allow_fallbacks': False, 'require_parameters': True,
+                'data_collection': 'deny', 'zdr': True})
+            self.assertTrue(model['require_readable_reasoning'])
 
     def test_parent_roster_is_inherited_from_its_contract(self):
         parent = [{'name': 'existing', 'id': 'vendor/old'}]

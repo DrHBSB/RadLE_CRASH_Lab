@@ -151,6 +151,15 @@ class AdmissionTests(unittest.TestCase):
             rb = SimpleNamespace(PROMPT='prompt', build_run_paths=paths, build_image_index=lambda _: images,
                 rebuild_base_row=lambda case, _: {'Image_SHA256': images[case]}, make_json_safe=lambda x: x,
                 audit_saved_collection=audit, audit_benchmark_output=lambda *args, **kw: {'models': len(kw['models'])})
+            recovery = source / 'raw/backups/results_BACKUP_0056.csv'
+            recovery.parent.mkdir()
+            recovery.write_text('different results')
+            gated = dict(cfg, required_parent_backup=recovery.name)
+            with self.assertRaisesRegex(RuntimeError, 'differ from the required recovery backup'):
+                admission.prepare(rb, root, gated, request_for(metadata(gated, new)), key='fixture')
+            recovery.write_bytes((source / 'raw/results.csv').read_bytes())
+            with self.assertRaisesRegex(RuntimeError, 'still has unresolved requests'):
+                admission.prepare(rb, root, gated, request_for(metadata(gated, new)), key='fixture')
             source_before = {p: p.read_bytes() for p in source.rglob('*') if p.is_file()}
             args = (rb, root, cfg, request_for(metadata(cfg, new)))
             output, roster, work, receipt = admission.prepare(*args, key='fixture')
