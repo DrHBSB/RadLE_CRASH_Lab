@@ -3,6 +3,7 @@ import hashlib
 import json
 
 
+TIMEOUT_REPLACEMENT_ID = 'radle-morning-first-timeout-replacement-v1'
 CAP_FOLLOWUP_ID = 'radle-morning-cap-followup-v1'
 
 
@@ -39,7 +40,8 @@ def eligible(state, policy):
     validate(policy)
     value = state.get('value', {})
     status = state['status']
-    if (policy['id'] in state.get('retry_authorizations', [])
+    authorizations = state.get('retry_authorizations', [])
+    if (policy['id'] in authorizations or TIMEOUT_REPLACEMENT_ID in authorizations
             or status in {'success', 'flagged', 'rejected', 'blocked'}
             or value.get('repair_outcome') in {'rejected', 'blocked'}):
         return False
@@ -49,6 +51,14 @@ def eligible(state, policy):
         return False
     if status == 'pending' and not policy['include_exhausted']:
         return False
+    if policy['id'] == TIMEOUT_REPLACEMENT_ID:
+        return (policy['attempts_per_pair'] == 1
+                and status == 'uncertain' and state['attempts'] == 1
+                and value.get('execution_stage') == 'request_error'
+                and value.get('error_type') == 'TimeoutError'
+                and value.get('http_status') is None
+                and bool(value.get('error_receipt'))
+                and not value.get('response_receipt'))
     if policy['id'] == CAP_FOLLOWUP_ID:
         decision = (value.get('attempt_history') or {}).get('reasoning_retry') or {}
         return (status in {'failed', 'terminal'}

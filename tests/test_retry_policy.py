@@ -64,6 +64,45 @@ class RetryPolicyTests(unittest.TestCase):
                 result = self.run_pass(jobs, folder, lambda *_: q.Outcome('success', {}))
                 self.assertEqual(result['calls'], 1)
 
+    def test_timeout_replacement_uses_one_grant_and_survives_rerun(self):
+        with tempfile.TemporaryDirectory() as folder:
+            jobs = [q.Job(str(i), 'model', {}) for i in range(3)]
+            error = dict(execution_stage='request_error', error_type='TimeoutError',
+                         http_status=None, error_receipt={'stage': 'request_error'})
+            results = {'0': q.Outcome('uncertain', error),
+                       '1': q.Outcome('uncertain', {}),
+                       '2': q.Outcome('terminal', {})}
+            q.run(jobs, lambda job, _: results[job.case], folder, max_attempts=2)
+            settings = dict(self.settings(policy.TIMEOUT_REPLACEMENT_ID),
+                            attempts_per_pair=1, include_exhausted=False)
+            with patch.object(q.time, 'time', side_effect=range(int(time.time()) + 100, int(time.time()) + 10000, 70)):
+                def replace(job, attempt):
+                    self.assertEqual((job.case, attempt), ('0', 2))
+                    return q.Outcome('retry', {'http_status': 503})
+                result = q.run(jobs, replace, folder, max_attempts=2, resume_blocked=True,
+                               retry_authorization=settings, first_503_seen=set())
+            self.assertEqual(result['calls'], 1)
+            self.assertFalse(policy.eligible(result['states'][jobs[0].key], self.settings()))
+            self.assertEqual(q.run(jobs, lambda *_: self.fail('replacement resent'), folder,
+                                   max_attempts=2, resume_blocked=True,
+                                   retry_authorization=settings)['calls'], 0)
+
+    def test_undispatched_timeout_grant_does_not_overwrite_original_outcome(self):
+        with tempfile.TemporaryDirectory() as folder:
+            error = dict(execution_stage='request_error', error_type='TimeoutError',
+                         http_status=None, error_receipt={'stage': 'request_error'})
+            jobs, result = self.seed(folder, 'uncertain', error)
+            key = jobs[0].key
+            settings = dict(self.settings(policy.TIMEOUT_REPLACEMENT_ID), attempts_per_pair=1)
+            q.append(Path(folder) / 'events.jsonl', policy.event_for(key, result['states'][key], settings))
+            original = dict(self.settings(), include_uncertain=False)
+            held = q.run(jobs, lambda *_: self.fail('wrong pass dispatched'), folder,
+                         max_attempts=1, resume_blocked=True, retry_authorization=original)
+            self.assertEqual(held['states'][key]['status'], 'uncertain')
+            recovered = q.run(jobs, lambda *_: q.Outcome('success', {}), folder,
+                              max_attempts=1, resume_blocked=True, retry_authorization=settings)
+            self.assertEqual(recovered['states'][key]['status'], 'success')
+
     def test_refusal_flag_and_block_are_protected(self):
         for status in ['rejected', 'flagged', 'blocked', 'success']:
             with self.subTest(status=status), tempfile.TemporaryDirectory() as folder:

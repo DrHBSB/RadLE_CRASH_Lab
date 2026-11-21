@@ -333,6 +333,9 @@ def run(jobs, call, folder, *, concurrency=2, max_attempts=3, contract=None,
     folder.mkdir(parents=True, exist_ok=True)
     journal = folder / "events.jsonl"
     stop = stop or threading.Event()
+    from radle_retry_policy import TIMEOUT_REPLACEMENT_ID
+    allow_503_replacement = (first_503_seen is not None
+                             and (retry_authorization or {}).get('id') != TIMEOUT_REPLACEMENT_ID)
     seen_503 = set(first_503_seen or ())
     with graceful_interrupt(stop), writer_lock(folder):
         try:
@@ -391,9 +394,11 @@ def run(jobs, call, folder, *, concurrency=2, max_attempts=3, contract=None,
         finalized = []
         if repair_once or retry_authorization is not None:
             for key, state in states.items():
-                if (key in selected and state['status'] == 'uncertain'
-                        and (state.get('repair_attempt') == state['attempts']
-                             or state.get('retry_policy'))):
+                policy = state.get('retry_policy')
+                repair_limit = state.get('repair_attempt', 0)
+                dispatched_repair = (state['attempts'] > repair_limit - policy['attempts_per_pair']
+                                     if policy else state['attempts'] == repair_limit)
+                if key in selected and state['status'] == 'uncertain' and dispatched_repair:
                     # A dispatched repair has no saved result. Do not send it twice.
                     value = dict(state['value'], repair_outcome='uncertain',
                                  remote_outcome_unknown=True)
@@ -530,7 +535,7 @@ def run(jobs, call, folder, *, concurrency=2, max_attempts=3, contract=None,
                             policy = dict(updated_at=time.time(), until=pacing[model]['until'], limited=False)
                             pacing[model] = policy
                             outcome.value = dict(outcome.value, model_pacing=policy)
-                        replacement = (first_503_seen is not None and key not in seen_503
+                        replacement = (allow_503_replacement and key not in seen_503
                                        and not state.get('first_503_replacement')
                                        and outcome.status == 'retry' and outcome.value.get('http_status') == 503)
                         if replacement:
