@@ -54,12 +54,13 @@ class RetryPolicyTests(unittest.TestCase):
                      spacing_seconds=120, include_uncertain=False, include_quota=False)
         results = {
             'rate_limited': q.Outcome('terminal', {'http_status': 429}),
-            'filtered': q.Outcome('terminal', {'response_metadata': {'finish_reason': 'content_filter'}}),
+            'filtered': q.Outcome('terminal', {'response_metadata': {'finish_reason': 'content_filter'},
+                                               'response_received': True, 'response_receipt': {'stage': 'response_received'}}),
             'saved': q.Outcome('success', {}),
             'unknown': q.Outcome('uncertain', {'remote_outcome_unknown': True}),
         }
         with tempfile.TemporaryDirectory() as folder:
-            jobs = [q.Job(case, 'model', {}) for case in results]
+            jobs = [q.Job(case, 'sol-pro' if case == 'rate_limited' else 'astra', {}) for case in results]
             q.run(jobs, lambda job, _: results[job.case], folder, max_attempts=1)
             seen = []
             def call(job, attempt):
@@ -69,6 +70,13 @@ class RetryPolicyTests(unittest.TestCase):
             q.run(jobs, call, folder, **options)
             q.run(jobs, call, folder, **options)
             self.assertEqual(seen, [('rate_limited', 2)])
+            def retry_filtered(job, attempt):
+                seen.append((job.case, attempt))
+                return q.Outcome('terminal', results['filtered'].value)
+            options['retry_authorization'] = dict(grant, id=policy.CONTENT_FILTER_FOLLOWUP_ID)
+            q.run(jobs, retry_filtered, folder, **options)
+            q.run(jobs, retry_filtered, folder, **options)
+            self.assertEqual(seen, [('rate_limited', 2), ('filtered', 2)])
 
     def test_new_unknown_quota_rejection_or_block_stops_pair(self):
         for status in ['uncertain', 'quota', 'blocked', 'rejected']:

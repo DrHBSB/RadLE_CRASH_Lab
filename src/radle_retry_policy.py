@@ -6,6 +6,7 @@ import json
 TIMEOUT_REPLACEMENT_ID = 'radle-morning-first-timeout-replacement-v1'
 CAP_FOLLOWUP_ID = 'radle-morning-cap-followup-v1'
 RATE_LIMIT_FOLLOWUP_ID = 'radle-morning-openrouter-429-followup-v1'
+CONTENT_FILTER_FOLLOWUP_ID = 'radle-morning-openrouter-content-filter-followup-v1'
 
 
 def validate(policy):
@@ -55,6 +56,12 @@ def eligible(state, policy):
     if policy['id'] == RATE_LIMIT_FOLLOWUP_ID:
         return (policy['attempts_per_pair'] == 1 and status == 'terminal'
                 and value.get('http_status') == 429
+                and not value.get('remote_outcome_unknown') and not authorizations)
+    if policy['id'] == CONTENT_FILTER_FOLLOWUP_ID:
+        metadata = value.get('response_metadata') or {}
+        return (policy['attempts_per_pair'] == 1 and status == 'terminal'
+                and metadata.get('finish_reason') == 'content_filter'
+                and value.get('response_received') is True and bool(value.get('response_receipt'))
                 and not value.get('remote_outcome_unknown') and not authorizations)
     if TIMEOUT_REPLACEMENT_ID in authorizations:
         # A consumed timeout grant can transition only to one verified cap repair.
