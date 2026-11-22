@@ -49,6 +49,27 @@ class RetryPolicyTests(unittest.TestCase):
             self.assertEqual(result['calls'], 1)
             self.run_pass(jobs, folder, lambda *_: self.fail('saved response resent'), 'other-pass')
 
+    def test_rate_limit_followup_sends_only_one_attempt_for_confirmed_429(self):
+        grant = dict(self.settings(policy.RATE_LIMIT_FOLLOWUP_ID), attempts_per_pair=1,
+                     spacing_seconds=120, include_uncertain=False, include_quota=False)
+        results = {
+            'rate_limited': q.Outcome('terminal', {'http_status': 429}),
+            'filtered': q.Outcome('terminal', {'response_metadata': {'finish_reason': 'content_filter'}}),
+            'saved': q.Outcome('success', {}),
+            'unknown': q.Outcome('uncertain', {'remote_outcome_unknown': True}),
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            jobs = [q.Job(case, 'model', {}) for case in results]
+            q.run(jobs, lambda job, _: results[job.case], folder, max_attempts=1)
+            seen = []
+            def call(job, attempt):
+                seen.append((job.case, attempt))
+                return q.Outcome('retry', {'http_status': 429}, retry_after=120)
+            options = dict(max_attempts=1, resume_blocked=True, retry_authorization=grant)
+            q.run(jobs, call, folder, **options)
+            q.run(jobs, call, folder, **options)
+            self.assertEqual(seen, [('rate_limited', 2)])
+
     def test_new_unknown_quota_rejection_or_block_stops_pair(self):
         for status in ['uncertain', 'quota', 'blocked', 'rejected']:
             with self.subTest(status=status), tempfile.TemporaryDirectory() as folder:

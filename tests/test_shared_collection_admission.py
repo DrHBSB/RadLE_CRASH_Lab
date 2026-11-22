@@ -100,10 +100,11 @@ class SharedAdmissionTests(unittest.TestCase):
         self.assertNotIn('radle_openrouter_15', code)
         self.assertNotIn('GeminiOnlyClient', code)
         config = admission.load_config(root / 'configs/radle_collection.json')
-        self.assertIn(config['contract_release'], code)
+        self.assertEqual(config['contract_release'], 'codex/radle-morning-gpt62-max-20261122')
+        self.assertIn('codex/radle-morning-gpt62-auto-repair-20261123', code)
         self.assertEqual(config['parent_run'], 'gemini_hydrogen_neon_xhigh_direct_20261120')
         self.assertEqual(config['required_parent_backup'], 'results_BACKUP_0056.csv')
-        self.assertFalse(config['automatic_repair'])
+        self.assertTrue(config['automatic_repair'])
         self.assertTrue(config['allow_missing_reasoning'])
         self.assertEqual(config['transport'], 'openrouter')
         parent = [{'name': 'gemini_4_neon_xhigh_direct', 'id': 'google/gemini-4-neon'}]
