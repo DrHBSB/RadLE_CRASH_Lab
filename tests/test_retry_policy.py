@@ -77,6 +77,11 @@ class RetryPolicyTests(unittest.TestCase):
             q.run(jobs, retry_filtered, folder, **options)
             q.run(jobs, retry_filtered, folder, **options)
             self.assertEqual(seen, [('rate_limited', 2), ('filtered', 2)])
+            options['retry_authorization'] = dict(grant, id=policy.CONTENT_FILTER_SECOND_ID, spacing_seconds=60)
+            with patch.object(q.time, 'time', side_effect=range(int(time.time()) + 130, int(time.time()) + 10000, 70)):
+                q.run(jobs, retry_filtered, folder, **options)
+                q.run(jobs, retry_filtered, folder, **options)
+            self.assertEqual(seen, [('rate_limited', 2), ('filtered', 2), ('filtered', 3)])
 
     def test_new_unknown_quota_rejection_or_block_stops_pair(self):
         for status in ['uncertain', 'quota', 'blocked', 'rejected']:
