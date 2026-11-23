@@ -8,6 +8,7 @@
   "concurrency": 1,
   "ordinary_attempts": 2,
   "automatic_repair": true,
+  "openrouter_rate_limit_repair_attempts": 2,
   "retry_authorization": {
     "id": "radle-gpt62-max-20261122",
     "max_pairs": 400,

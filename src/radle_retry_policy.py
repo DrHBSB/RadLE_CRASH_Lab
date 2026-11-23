@@ -6,6 +6,8 @@ import json
 TIMEOUT_REPLACEMENT_ID = 'radle-morning-first-timeout-replacement-v1'
 CAP_FOLLOWUP_ID = 'radle-morning-cap-followup-v1'
 RATE_LIMIT_FOLLOWUP_ID = 'radle-morning-openrouter-429-followup-v1'
+RATE_LIMIT_SECOND_ID = 'radle-morning-openrouter-429-second-v1'
+RATE_LIMIT_REPAIR_IDS = (RATE_LIMIT_FOLLOWUP_ID, RATE_LIMIT_SECOND_ID)
 CONTENT_FILTER_FOLLOWUP_ID = 'radle-morning-openrouter-content-filter-followup-v1'
 CONTENT_FILTER_SECOND_ID = 'radle-morning-openrouter-content-filter-second-v1'
 
@@ -39,6 +41,15 @@ def fingerprint(state):
                          separators=(',', ':')).encode()).hexdigest()
 
 
+def rate_limit_repair_passes(base_policy, attempts):
+    """Keep each persisted grant stable when extending the repair budget."""
+    if type(attempts) is not int or not 0 <= attempts <= len(RATE_LIMIT_REPAIR_IDS):
+        raise ValueError('Invalid OpenRouter rate-limit repair budget')
+    return [dict(base_policy, id=repair_id, attempts_per_pair=1, spacing_seconds=120,
+                 include_uncertain=False, include_quota=False, include_exhausted=True)
+            for repair_id in RATE_LIMIT_REPAIR_IDS[:attempts]]
+
+
 def eligible(state, policy):
     validate(policy)
     value = state.get('value', {})
@@ -54,10 +65,14 @@ def eligible(state, policy):
         return False
     if status == 'pending' and not policy['include_exhausted']:
         return False
-    if policy['id'] == RATE_LIMIT_FOLLOWUP_ID:
-        return (policy['attempts_per_pair'] == 1 and status == 'terminal'
+    if policy['id'] in RATE_LIMIT_REPAIR_IDS:
+        index = RATE_LIMIT_REPAIR_IDS.index(policy['id'])
+        expected_status = 'terminal' if index == 0 else 'failed'
+        return (policy['attempts_per_pair'] == 1 and status == expected_status
                 and value.get('http_status') == 429
-                and not value.get('remote_outcome_unknown') and not authorizations)
+                and not value.get('remote_outcome_unknown')
+                and tuple(authorizations) == RATE_LIMIT_REPAIR_IDS[:index]
+                and (index == 0 or state['attempts'] == state.get('repair_attempt')))
     if policy['id'] == CONTENT_FILTER_FOLLOWUP_ID:
         metadata = value.get('response_metadata') or {}
         return (policy['attempts_per_pair'] == 1 and status == 'terminal'
