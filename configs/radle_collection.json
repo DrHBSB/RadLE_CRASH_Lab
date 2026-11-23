@@ -120,7 +120,7 @@
       }
     }
   ],
-  "finalize_private": false,
+  "finalize_private": true,
   "required_parent_backup": "results_BACKUP_0056.csv",
   "transport": "openrouter",
   "allow_missing_reasoning": true
