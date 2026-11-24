@@ -26,9 +26,10 @@ def load_config(path):
                                or not backup.startswith('results_BACKUP_')
                                or not backup.endswith('.csv') or '/' in backup or '\\' in backup):
         raise ValueError('Invalid required parent backup name')
+    allowed_concurrency = {1, 2} if config.get('transport') == 'computrix_direct' else {1}
     if (type(config['expected_cases']) is not int or config['expected_cases'] < 1
             or config['ordinary_attempts'] != 2 or config['output_cap'] < 1
-            or config['concurrency'] != 1):
+            or type(config['concurrency']) is not int or config['concurrency'] not in allowed_concurrency):
         raise ValueError('Invalid collection bounds')
     validate(config['retry_authorization'])
     return config

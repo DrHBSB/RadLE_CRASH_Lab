@@ -261,12 +261,23 @@ def main():
     parser.add_argument('--smoke', action='store_true', help='make one synthetic inference per new model')
     parser.add_argument('--direct', action='store_true', help='check native provider model metadata and optionally run a Gemini smoke')
     parser.add_argument('--model', action='append', help='limit checks to a configured model ID or name')
-    parser.add_argument('--smoke-output-cap', type=int, help='OpenRouter smoke cap (default 8192); direct smoke uses the config cap')
+    parser.add_argument('--smoke-output-cap', type=int, help='OpenRouter smoke cap (default 8192). Direct smoke uses the config cap.')
     args = parser.parse_args()
     config = admission.load_config(args.config)
     models = select_models(config.get('new_models') or [], args.model)
     if not models:
         raise ValueError('The preflight requires explicit new_models')
+    if config.get('transport') == 'computrix_direct':
+        if not args.smoke:
+            parser.error('Computrix preflight requires --smoke for one synthetic request')
+        if args.smoke_output_cap is not None and args.smoke_output_cap != config['output_cap']:
+            parser.error('Computrix smoke uses the configured collection cap')
+        from radle_direct_morning import ComputrixMorningClient
+
+        client = ComputrixMorningClient(load_key('COMPUTRIX_API_KEY'))
+        for receipt in client.preflight(config, models):
+            print(json.dumps({'smoke': receipt}))
+        return
     if args.direct:
         if args.smoke and any(DIRECT_MODELS.get(model['id'], (None,))[0] != 'GEMINI_API_KEY' for model in models):
             parser.error('Direct smoke requires only Gemini models')

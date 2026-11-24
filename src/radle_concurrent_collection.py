@@ -141,7 +141,7 @@ def progress_summary(states, active, jobs_by_case, total_jobs, total_cases, repa
     cases_done = sum(not keys or all(states[k]['status'] in {'success', 'flagged'} for k in keys)
                      for keys in jobs_by_case.values())
     review = sum(counts[k] for k in ('uncertain', 'blocked', 'quota', 'terminal', 'rejected'))
-    review_label = "awaiting repair" if repair_enabled else "need review"
+    review_label = "awaiting eligibility review" if repair_enabled else "need review"
     failed_label = f" | {counts['failed']} failed" if counts['failed'] else ""
     runnable, exhausted = waiting_counts(states, active, max_attempts)
     return (f"{collected}/{total_jobs} answers collected | {cases_done}/{total_cases} cases complete | "
@@ -233,7 +233,7 @@ class LiveProgress:
             if event == 'stopped':
                 self.phase = ('COLLECTED · final backup pending' if all(v['status'] in {'success', 'flagged'} for v in states.values())
                               else 'COMPLETE WITH FAILURES' if all(v['status'] in {'success', 'flagged', 'failed'} for v in states.values())
-                              else 'REPAIR PENDING' if self.repair_enabled and not any(v['status'] in {'quota', 'blocked'} for v in states.values())
+                              else 'REPAIR OR REVIEW' if self.repair_enabled and not any(v['status'] in {'quota', 'blocked'} for v in states.values())
                               else 'STOPPED · saved progress retained; see outstanding work below')
             self.draw()
             return True
@@ -294,7 +294,7 @@ class LiveProgress:
         lines.extend('  '.join(row[i].ljust(widths[i]) for i in range(3)) + '  ' + row[3] for row in table)
         held = sum(counts[k] for k in ('uncertain', 'quota', 'blocked', 'terminal', 'rejected'))
         last = f'{max(0, time.monotonic() - self.last_save):.0f}s ago' if self.last_save is not None else 'No new answer this session'
-        hold_label = 'awaiting repair' if self.repair_enabled else 'need review'
+        hold_label = 'awaiting eligibility review' if self.repair_enabled else 'need review'
         runnable, exhausted = waiting_counts(states, active, self.max_attempts)
         cooling = sum(policy['until'] > time.time() for policy in queue.model_pacing(states).values())
         lines += ['', f'Waiting: {runnable} queued · {exhausted} exhausted · {cooling} models cooling down · {held} {hold_label} · {counts["failed"]} failed',
@@ -347,7 +347,7 @@ def collect(rb, *, client, image_folder, output_csv, models, test_limit=None,
     # SDK retries would otherwise multiply the persisted scheduler budget.
     single_client = client.with_options(max_retries=0, timeout=600)
     transport_name = getattr(single_client, 'transport_name', None)
-    direct_morning = transport_name == 'anthropic_gemini_direct'
+    direct_morning = transport_name in {'anthropic_gemini_direct', 'computrix_direct'}
     direct_transport = direct_morning or transport_name == 'google_gemini_direct'
     sensitive_values = (single_client.sensitive_values if direct_morning
                         else (getattr(single_client, 'api_key', None),))
@@ -732,7 +732,7 @@ def collect(rb, *, client, image_folder, output_csv, models, test_limit=None,
             atomic_json(folder / 'resume_credit_check.json', funds)
             if funds['status'] != 'available':
                 raise RuntimeError('Resume paused: billing check is exhausted or unavailable; see resume_credit_check.json.')
-            log('RESUME: direct provider metadata checks passed; balances unverified; OpenRouter disabled.' if direct_transport else 'RESUME: billing check passed; original attempt limits retained.')
+            log('RESUME: direct provider preflight passed. Account balance is unverified.' if direct_transport else 'RESUME: billing check passed; original attempt limits retained.')
         from radle_reasoning_ceiling import CeilingPolicy
         history = []
         if journal.exists():
@@ -757,7 +757,7 @@ def collect(rb, *, client, image_folder, output_csv, models, test_limit=None,
                              resume_blocked=resume_blocked, checkpoint=checkpoint,
                              on_event=progress, heartbeat_seconds=5,
                              selected_keys={j.key for j in jobs if j.model in active_model_names})
-        if direct_morning:
+        if transport_name == 'anthropic_gemini_direct':
             queue_options['first_503_seen'] = {
                 queue.encode([row['case'], row['model']]) for row in history
                 if row.get('event') == 'result' and row.get('http_status') == 503

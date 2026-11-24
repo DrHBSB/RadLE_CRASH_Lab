@@ -1,5 +1,8 @@
-"""Native Anthropic and Gemini routes for Morning additions."""
+"""Direct provider routes for Morning additions."""
+import base64
+import io
 import json
+import time
 from types import SimpleNamespace
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -7,6 +10,8 @@ from urllib.request import Request, urlopen
 ANTHROPIC_ID = 'claude-fable-5-2'
 GEMINI_ID = 'gemini-4-carbon'
 GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/'
+COMPUTRIX_ID = 'lingsante-3.1-air-vl'
+COMPUTRIX_BASE = 'https://maas-api.computrix.ai/v1'
 ROUTES = {
     'anthropic/claude-fable-5.2': ('anthropic_direct', ANTHROPIC_ID, 'Anthropic'),
     'google/gemini-4-carbon': ('google_gemini_direct', GEMINI_ID, 'Google AI Studio'),
@@ -162,6 +167,120 @@ class DirectMorningClient:
                               {'SAFETY', 'RECITATION', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII',
                                'IMAGE_SAFETY', 'OTHER', 'MODEL_ARMOR'})
         raise ValueError('No native route for the requested Morning model')
+
+
+class ComputrixMorningClient:
+    transport_name = 'computrix_direct'
+
+    def __init__(self, api_key):
+        from openai import OpenAI
+
+        if not api_key:
+            raise ValueError('COMPUTRIX_API_KEY is required')
+        self.sensitive_values = (api_key,)
+        self._client = OpenAI(api_key=api_key, base_url=COMPUTRIX_BASE, max_retries=0, timeout=600)
+        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.create))
+        self._preflight_cache = None
+
+    def with_options(self, *, max_retries, timeout):
+        if (max_retries, timeout) != (0, 600):
+            raise ValueError('Direct Morning uses one provider request per attempt')
+        return self
+
+    def prepare_request(self, model, params):
+        extra = params.get('extra_body', {})
+        if (model['id'] != COMPUTRIX_ID or model.get('provider') != self.transport_name
+                or model.get('expected_returned_model_ids') != [COMPUTRIX_ID]
+                or model.get('expected_provider') != 'Computrix'
+                or params['model'] != COMPUTRIX_ID
+                or set(params) != {'model', 'max_tokens', 'messages', 'extra_body'}
+                or not 0 < params['max_tokens'] <= 32768
+                or set(extra) != {'enable_thinking'} or extra['enable_thinking'] is not True):
+            raise ValueError('Request differs from the Computrix LingSante contract')
+        return model, dict(model=COMPUTRIX_ID, native_payload=params,
+                           extra_body=dict(transport=self.transport_name, **extra))
+
+    def create(self, *, model, native_payload, extra_body):
+        from openai import APITimeoutError
+
+        if (model != COMPUTRIX_ID or native_payload.get('model') != COMPUTRIX_ID
+                or extra_body.get('transport') != self.transport_name):
+            raise ValueError('No direct Computrix route for the requested model')
+        try:
+            response = self._client.chat.completions.create(**native_payload)
+        except APITimeoutError:
+            # The shared repair policy selects only recorded first-attempt timeouts.
+            raise TimeoutError('Computrix request timed out') from None
+        raw = response.model_dump(mode='json', exclude_unset=True)
+        choice = (raw.get('choices') or [{}])[0]
+        message = choice.get('message') or {}
+        usage = raw.get('usage') or {}
+        return normalized(raw, raw.get('id'), raw.get('model'), 'Computrix', self.transport_name,
+                          message.get('content'), message.get('reasoning_content'),
+                          usage.get('prompt_tokens'), usage.get('completion_tokens'),
+                          (usage.get('completion_tokens_details') or {}).get('reasoning_tokens'),
+                          choice.get('finish_reason'), {'stop'}, {'length'}, {'content_filter'})
+
+    def preflight(self, config, models):
+        from openai import APIError
+        from PIL import Image, ImageDraw
+        import radle_benchmark as benchmark
+
+        if len(models) != 1:
+            raise ValueError('Computrix preflight requires exactly one LingSante configuration')
+        model, = models
+        cap = config['output_cap']
+        signature = json.dumps([cap, model], sort_keys=True)
+        if self._preflight_cache and self._preflight_cache[0] == signature:
+            return [dict(self._preflight_cache[1])]
+
+        image = Image.new('RGB', (256, 128), 'white')
+        draw = ImageDraw.Draw(image)
+        draw.polygon([(48, 21), (16, 102), (80, 102)], fill='black')
+        draw.rectangle((105, 37, 151, 83), fill='black')
+        draw.ellipse((175, 26, 235, 86), fill='black')
+        buffer = io.BytesIO()
+        image.save(buffer, format='PNG')
+        prompt = ('This synthetic image contains three black shapes. What is the single-word name '
+                  'of the shape whose center is horizontally between the other two? Return only '
+                  'a JSON object with diagnosis (string) and likert_score (integer 0 to 4).')
+        content = [{'type': 'text', 'text': prompt}, {'type': 'image_url', 'image_url': {
+            'url': 'data:image/png;base64,' + base64.b64encode(buffer.getvalue()).decode('ascii')}}]
+        params = benchmark.build_api_params(model, content, cap, benchmark.UNIVERSAL_TEMPERATURE)
+        model, params = self.prepare_request(model, params)
+        start = time.monotonic()
+        try:
+            response = self.create(**params)
+        except (APIError, TimeoutError) as exc:
+            status = getattr(exc, 'status_code', type(exc).__name__)
+            raise RuntimeError(f'Computrix synthetic request failed ({status})') from None
+        fields = benchmark.extract_result(response, time.monotonic() - start, params, False, model)
+        name = model['name']
+        diagnosis = fields['Diagnosis_' + name]
+        likert = fields['Likert_' + name]
+        reasoning = fields['Reasoning_Raw_' + name]
+        prompt_tokens = fields['Prompt_Tokens_' + name]
+        completion = fields['Total_Tokens_Out_' + name]
+        reasoning_tokens = fields['Reasoning_Tokens_' + name]
+        finish = response.choices[0].finish_reason
+        usage = response._radle_original_response['native_response'].get('usage') or {}
+        if (finish != 'stop' or str(diagnosis).strip().casefold() != 'square'
+                or str(likert) not in {'0', '1', '2', '3', '4'} or not reasoning.strip()
+                or any(type(count) is not int or count <= 0 for count in (prompt_tokens, completion, reasoning_tokens))
+                or reasoning_tokens >= completion or usage.get('total_tokens') != prompt_tokens + completion):
+            raise RuntimeError('Computrix synthetic answer, finish reason, reasoning or token usage failed validation')
+        receipt = dict(transport=self.transport_name, model=COMPUTRIX_ID, returned_model=response.model,
+                       provider='Computrix', generation_id=response.id, finish_reason=finish,
+                       diagnosis=diagnosis, likert_score=int(likert), reasoning_characters=len(reasoning),
+                       prompt_tokens=prompt_tokens, completion_tokens=completion,
+                       reasoning_tokens=reasoning_tokens, retention_verified=False)
+        receipt['pass'] = True
+        self._preflight_cache = (signature, receipt)
+        return [dict(receipt)]
+
+    def spending_preflight(self, models, output_cap):
+        return dict(status='available', routes=self.preflight({'output_cap': output_cap}, models),
+                    billing_balance_verified=False, openrouter_spending_allowed=False)
 
 
 def normalized(raw, response_id, model, provider, transport, answer, thought, prompt, completion,

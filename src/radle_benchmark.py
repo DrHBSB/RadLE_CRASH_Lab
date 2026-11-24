@@ -3861,7 +3861,7 @@ def run_autonomous_openrouter_workflow(
         not promote_private and not export_public
         and analysis_flags is not None
         and (len(analysis_flags) > 0 or getattr(client, 'transport_name', None) in
-             ('google_gemini_direct', 'anthropic_gemini_direct'))
+             ('google_gemini_direct', 'anthropic_gemini_direct', 'computrix_direct'))
         and audit_repair_target_count(collection_audit) == 0
         and audit_accepted_count(collection_audit) + len(analysis_flags) == expected_cases * len(model_names)
         and all(collection_audit.get(key) is None or len(collection_audit[key]) == 0

@@ -59,6 +59,10 @@ def evidence_record(key, state, max_output_tokens=32768):
         classification, observation, basis = 'missing_readable_reasoning', 'Validation flag: missing readable reasoning.', 'response_validation'
     elif value.get('remote_outcome_unknown') or state['status'] == 'uncertain':
         classification, observation = 'remote_outcome_unknown', 'Remote outcome is unverified; this does not establish a model failure cause.'
+        if (value.get('execution_stage') == 'request_error' and value.get('error_type') == 'TimeoutError'
+                and value.get('error_receipt')):
+            observation = 'Request timed out. ' + observation
+            basis = 'recorded_request_error'
     elif provider_code:
         technical = {'invalid_image', 'image_too_large', 'image_too_small', 'unsupported_image_format', 'image_not_found', 'image_download_failed'}
         moderation = {'content_policy_violation', 'image_content_policy_violation', 'refusal', 'moderation_flagged'}
@@ -67,6 +71,9 @@ def evidence_record(key, state, max_output_tokens=32768):
     elif http is not None:
         classification = 'http_error'
         observation, basis = f'HTTP {http} recorded; underlying cause is not independently established.', 'recorded_http_status'
+    elif state['status'] == 'rejected' and value.get('reason') == 'provider_policy_rejection' and finish == 'content_filter':
+        classification = 'provider_policy_rejection'
+        observation, basis = 'Provider reported a content filter rejection.', 'response_metadata'
     elif content_length == 0:
         classification, observation = 'empty_final_answer', 'Stored final-answer content is empty.'
         basis = 'response_metadata' if response_evidence else 'csv_fields'

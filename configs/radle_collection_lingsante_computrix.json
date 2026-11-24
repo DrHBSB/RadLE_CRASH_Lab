@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "parent_run": "gpt62_sol_pro_astra_max_openrouter_20261122",
+  "run_label": "lingsante_3_1_air_vl_computrix_20261124",
+  "contract_release": "codex/radle-morning-lingsante-computrix-repair-20261124",
+  "expected_cases": 200,
+  "output_cap": 32768,
+  "concurrency": 2,
+  "ordinary_attempts": 2,
+  "automatic_repair": true,
+  "retry_authorization": {
+    "id": "radle-lingsante-computrix-20261124",
+    "max_pairs": 200,
+    "attempts_per_pair": 2,
+    "spacing_seconds": 60,
+    "include_uncertain": false,
+    "include_quota": false,
+    "include_exhausted": true
+  },
+  "new_models": [
+    {
+      "name": "lingsante_3_1_air_vl_computrix",
+      "id": "lingsante-3.1-air-vl",
+      "provider": "computrix_direct",
+      "max_transport_attempts": 1,
+      "omit_sampling": true,
+      "require_readable_reasoning": true,
+      "supported_reasoning_efforts": [],
+      "expected_provider": "Computrix",
+      "expected_returned_model_ids": ["lingsante-3.1-air-vl"],
+      "extra": {"enable_thinking": true}
+    }
+  ],
+  "finalize_private": false,
+  "transport": "computrix_direct"
+}

@@ -78,7 +78,7 @@ class SharedAdmissionTests(unittest.TestCase):
         fields['Reasoning_Raw_model'] = 'A circular shape is visible.'
         self.assertEqual(preflight.validate_smoke_fields(fields, {'name': 'model', 'require_readable_reasoning': True}), 28)
 
-    def test_morning_uses_gpt62_openrouter_collection(self):
+    def test_morning_retains_gpt62_openrouter_audit_profile(self):
         import radle_benchmark as rb
 
         root = Path(__file__).resolve().parents[1]
@@ -101,7 +101,8 @@ class SharedAdmissionTests(unittest.TestCase):
         self.assertNotIn('GeminiOnlyClient', code)
         config = admission.load_config(root / 'configs/radle_collection.json')
         self.assertEqual(config['contract_release'], 'codex/radle-morning-gpt62-max-20261122')
-        self.assertIn('codex/radle-morning-gpt62-auto-repair-v4', code)
+        self.assertIn('"gpt62_private_final": ("codex/radle-morning-gpt62-private-final", "radle_collection.json")', code)
+        self.assertTrue(config['finalize_private'])
         self.assertIn('rate_limit_repair_passes(RETRY_AUTHORIZATION, CONFIG.get("openrouter_rate_limit_repair_attempts", 1))', code)
         self.assertIn('for repair_id in (CONTENT_FILTER_FOLLOWUP_ID, CONTENT_FILTER_SECOND_ID)', code)
         self.assertEqual(config['parent_run'], 'gemini_hydrogen_neon_xhigh_direct_20261120')
