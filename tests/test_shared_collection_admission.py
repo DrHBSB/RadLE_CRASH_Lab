@@ -78,7 +78,7 @@ class SharedAdmissionTests(unittest.TestCase):
         fields['Reasoning_Raw_model'] = 'A circular shape is visible.'
         self.assertEqual(preflight.validate_smoke_fields(fields, {'name': 'model', 'require_readable_reasoning': True}), 28)
 
-    def test_morning_retains_gpt62_openrouter_audit_profile(self):
+    def test_morning_launches_lingsante_and_supports_openrouter_config(self):
         import radle_benchmark as rb
 
         root = Path(__file__).resolve().parents[1]
@@ -99,9 +99,15 @@ class SharedAdmissionTests(unittest.TestCase):
         self.assertIn('reuse_smoke_results=False', code)
         self.assertNotIn('radle_openrouter_15', code)
         self.assertNotIn('GeminiOnlyClient', code)
+        setup = ''.join(cells[0]['source'])
+        lingsante_path = root / 'configs/radle_collection_lingsante_computrix.json'
+        lingsante = admission.load_config(lingsante_path)
+        self.assertIn(f'REPO_REF = "{lingsante["contract_release"]}"', setup)
+        self.assertIn(f'CONFIG_FILENAME = "{lingsante_path.name}"', setup)
+        self.assertNotIn('gpt62_private_final', setup)
+        self.assertNotIn('GITHUB_TOKEN', setup)
         config = admission.load_config(root / 'configs/radle_collection.json')
         self.assertEqual(config['contract_release'], 'codex/radle-morning-gpt62-max-20261122')
-        self.assertIn('"gpt62_private_final": ("codex/radle-morning-gpt62-private-final", "radle_collection.json")', code)
         self.assertTrue(config['finalize_private'])
         self.assertIn('rate_limit_repair_passes(RETRY_AUTHORIZATION, CONFIG.get("openrouter_rate_limit_repair_attempts", 1))', code)
         self.assertIn('for repair_id in (CONTENT_FILTER_FOLLOWUP_ID, CONTENT_FILTER_SECOND_ID)', code)
