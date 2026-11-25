@@ -110,3 +110,67 @@ def test_progress_evidence_distinguishes_explicit_timeout_and_policy_filter():
         'reason': 'provider_policy_rejection', 'response_metadata': {'finish_reason': 'content_filter', 'content_length': 0},
     })
     assert retry_review(key, filtered)['review_action'] == 'retain_refusal_no_automatic_retry'
+
+
+def test_computrix_caps_all_reasoning_before_the_permissive_answer_parser():
+    import radle_benchmark as benchmark
+    from radle_attempt_artifacts import response_metadata
+
+    wire = deepcopy(WIRE)
+    choice = wire['choices'][0]
+    choice['finish_reason'] = 'length'
+    choice['message'] = {'role': 'assistant', 'content': 'Possible answer: {"diagnosis":"square","likert_score":4}. Continue comparing...'}
+    wire['usage'].update(completion_tokens=32768, total_tokens=32871,
+                         completion_tokens_details={'reasoning_tokens': 32768})
+    client, _ = make_client(wire)
+    response = client.create(model=MODEL_ID, native_payload={'model': MODEL_ID, 'max_tokens': 32768},
+                             extra_body={'transport': 'computrix_direct'})
+    archived = response._radle_original_response
+    assert archived['native_response'] == wire
+    assert response_metadata(archived)['content_length'] == 0
+    assert benchmark.extract_result(response, 0, {}, False, MODEL)['Diagnosis_' + MODEL['name']] == 'PARSE_FAILED'
+
+
+def test_read_only_audit_projects_only_the_latest_verified_cap_nonanswers(monkeypatch):
+    from hashlib import sha256
+    from io import StringIO
+    import json
+    import radle_benchmark as benchmark
+    import radle_collection_admission as admission
+    import radle_job_queue as queue
+    import radle_attempt_ledger as ledger
+
+    name = MODEL['name']
+    key = queue.encode(['1', name])
+    saved = f'Master_Case_ID,Diagnosis_{name},Likert_{name},Prompt_Tokens_{name},Total_Tokens_Out_{name}\n1,square,4,100,32768\n'
+    state = {'status': 'flagged', 'attempts': 2, 'value': {}}
+    checkpoint = {'csv_sha256': sha256(saved.encode()).hexdigest(), 'states': {key: state}}
+    path = Path('synthetic-results.csv')
+    records = dict(case='1', model=name, event='result', event_attempt=2, response_attempt=2,
+                   response_evidence_source='verified_response_artifact', transport='computrix_direct',
+                   finish_reason='length', completion_tokens=32768, reasoning_tokens=32768)
+    monkeypatch.setattr(Path, 'exists', lambda self: self.name in {path.name, 'checkpoint.json'})
+    monkeypatch.setattr(Path, 'read_bytes', lambda self: {
+        path.name: saved.encode(), 'checkpoint.json': json.dumps(checkpoint).encode(), 'events.jsonl': b'{}\n',
+    }[self.name])
+    monkeypatch.setattr(Path, 'read_text', lambda self, **kwargs: self.read_bytes().decode())
+    monkeypatch.setattr(benchmark, 'file_sha256', lambda self: 'fixture')
+    monkeypatch.setattr(queue, 'replay', lambda *args: {key: state})
+    native_exists = benchmark.os.path.exists
+    monkeypatch.setattr(benchmark.os.path, 'exists', lambda value: value == path or native_exists(value))
+    load_csv = benchmark.pd.read_csv
+    monkeypatch.setattr(benchmark.pd, 'read_csv', lambda *args, **kwargs: load_csv(StringIO(saved), **kwargs))
+    monkeypatch.setattr(ledger, 'read_ledger', lambda *args: [dict(records, event_attempt=1, response_attempt=1)])
+    audit = benchmark.audit_saved_collection(path, [MODEL], 1, 32768)
+    assert len(audit['final_audit']['analysis_flags']) == 1
+    monkeypatch.setattr(ledger, 'read_ledger', lambda *args: [dict(records, response_evidence_source='response_metadata')])
+    audit = benchmark.audit_saved_collection(path, [MODEL], 1, 32768)
+    assert audit['output_cap_nonanswer_pairs'] == []
+    monkeypatch.setattr(ledger, 'read_ledger', lambda *args: [records])
+    audit = benchmark.audit_saved_collection(path, [MODEL], 1, 32768)
+    assert audit['output_cap_nonanswer_pairs'] == [('1', name)]
+    assert audit['final_audit']['bucket_summary'].to_dict('records') == [{'bucket': 'terminal', 'cells': 1}]
+    assert benchmark.audit_repair_target_count(audit['final_audit']) == 0
+    assert audit['inference_calls'] == 0 and audit['unresolved_pairs'] == []
+    assert admission.saved_collection_complete(benchmark, {'raw_results_csv': path}, [MODEL],
+                                               {'expected_cases': 1, 'output_cap': 32768})

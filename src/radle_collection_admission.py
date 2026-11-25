@@ -219,6 +219,8 @@ def prepare(rb, dataset_root, config, request=request_json, key=None, preflight_
         receipt = dict(source_run=config['parent_run'], source_hashes=before,
                        source_paths={name: str(path) for name, path in source_files.items()},
                        inherited_unresolved=unresolved, inherited_failure_inventory=inventory,
+                       inherited_output_cap_nonanswer_pairs=(lineage.get('inherited_output_cap_nonanswer_pairs', [])
+                           + audit.get('output_cap_nonanswer_pairs', [])),
                        collection_models=[model['name'] for model in new_models], inherited_model_count=len(source['models']),
                        policy='Preserve all old values and evidence; no old-model dispatch or retry grants')
         rb.build_run_paths(dataset_root, run_label=config['run_label'])
@@ -266,13 +268,14 @@ def saved_collection_complete(rb, paths, models, config):
     if audit is None or result.get('unresolved_pairs'):
         return False
     flags = audit.get('analysis_flags', [])
+    terminal_nonanswers = result.get('output_cap_nonanswer_pairs', [])
     return (rb.audit_repair_target_count(audit) == 0
-            and rb.audit_accepted_count(audit) + len(flags) == config['expected_cases'] * len(models)
+            and rb.audit_accepted_count(audit) + len(flags) + len(terminal_nonanswers) == config['expected_cases'] * len(models)
             and all(audit.get(k) is None or len(audit[k]) == 0
                     for k in ('no_paid_cleanup', 'provider_content_blocks')))
 
 
-def combined_audit(rb, paths, cohort, receipt, config):
+def combined_audit(rb, paths, cohort, receipt, config, *, output_cap_nonanswer_pairs=()):
     """Audit the full roster and prove every old column still equals the frozen parent."""
     import pandas as pd
     source = Path(paths['run_root']) / 'admission_source/results.csv'
@@ -284,6 +287,8 @@ def combined_audit(rb, paths, cohort, receipt, config):
         raise RuntimeError('Inherited case/column set changed')
     if not parent.equals(final.loc[parent.index, parent.columns]):
         raise RuntimeError('Inherited model values changed')
+    inherited_nonanswers = [tuple(pair) for pair in receipt.get('inherited_output_cap_nonanswer_pairs', [])]
     audit = rb.audit_benchmark_output(paths['raw_results_csv'], models=cohort,
-        expected_case_ids=range(1, config['expected_cases'] + 1), max_output_tokens=config['output_cap'])
+        expected_case_ids=range(1, config['expected_cases'] + 1), max_output_tokens=config['output_cap'],
+        output_cap_nonanswer_pairs=[*inherited_nonanswers, *output_cap_nonanswer_pairs])
     return audit

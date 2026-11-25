@@ -1265,6 +1265,8 @@ def audit_benchmark_output(
     call_log_csv=None,
     expected_case_ids=None,
     max_output_tokens=MAX_OUTPUT_TOKENS,
+    *,
+    output_cap_nonanswer_pairs=(),
 ):
     """Read-only audit of benchmark output quality. Performs no writes or API calls."""
     if not os.path.exists(raw_csv):
@@ -1278,6 +1280,7 @@ def audit_benchmark_output(
     model_by_name = {m["name"]: m for m in (models or MODELS)}
     model_names = list(model_by_name)
     call_log_df = _load_call_log(call_log_csv)
+    output_cap_nonanswer_pairs = set(output_cap_nonanswer_pairs)
 
     records = []
     for _, row in df.iterrows():
@@ -1287,14 +1290,18 @@ def audit_benchmark_output(
 
         for model_name in model_names:
             attempts = get_repair_attempts_from_log(call_log_df, case_id, model_name)
-            info = classify_cell_for_audit(
-                row,
-                model_name,
-                attempts=attempts,
-                max_output_tokens=max_output_tokens,
-                require_token_usage=requires_positive_token_usage(model_by_name[model_name]),
-                require_readable_reasoning=model_by_name[model_name].get("require_readable_reasoning", False),
-            )
+            if (case_id, model_name) in output_cap_nonanswer_pairs:
+                info = _repair_status('terminal_output_cap_without_final_answer', 'terminal',
+                                      'output_cap_reached_without_final_answer', False, 0)
+            else:
+                info = classify_cell_for_audit(
+                    row,
+                    model_name,
+                    attempts=attempts,
+                    max_output_tokens=max_output_tokens,
+                    require_token_usage=requires_positive_token_usage(model_by_name[model_name]),
+                    require_readable_reasoning=model_by_name[model_name].get("require_readable_reasoning", False),
+                )
 
             raw = safe_str(row.get(f"Raw_Response_{model_name}", ""))
             completion_tokens = get_token_value(row, model_name, "Total_Tokens_Out")
@@ -3663,14 +3670,23 @@ def audit_saved_collection(output_csv, models, expected_cases, max_output_tokens
         raise RuntimeError('Audit journal/checkpoint disagreement')
     unresolved = [dict(Master_Case_ID=json.loads(k)[0], model=json.loads(k)[1], status=s['status'], attempts=s['attempts'])
                   for k, s in states.items() if s['status'] not in {'success', 'flagged'}]
-    from radle_error_evidence import evidence_record, retry_review
+    from radle_error_evidence import computrix_reasoning_only_at_cap, evidence_record, retry_review
     inventory = [evidence_record(key, state, max_output_tokens)
                  for key, state in states.items() if state['status'] not in {'success', 'flagged'}]
     from radle_attempt_ledger import read_ledger
     attempt_ledger = read_ledger(journal, manifest)
     retry_review_table = [retry_review(key, state, max_output_tokens)
                           for key, state in states.items() if state['status'] not in {'success', 'flagged'}]
-    audit = audit_benchmark_output(source, models=models, expected_case_ids=range(1, expected_cases + 1), max_output_tokens=max_output_tokens)
+    # Review completed journal outcomes without reopening their dispatch state.
+    audited_models = {m['name'] for m in (models or MODELS)}
+    completed_attempts = {tuple(json.loads(key)): state['attempts'] for key, state in states.items()
+                          if state['status'] in {'success', 'flagged'} and json.loads(key)[1] in audited_models}
+    output_cap_nonanswers = sorted({(row['case'], row['model']) for row in attempt_ledger
+        if row['event'] == 'result' and row.get('response_evidence_source') == 'verified_response_artifact'
+        and row['event_attempt'] == row.get('response_attempt') == completed_attempts.get((row['case'], row['model']))
+        and computrix_reasoning_only_at_cap(row, max_output_tokens)})
+    audit = audit_benchmark_output(source, models=models, expected_case_ids=range(1, expected_cases + 1),
+                                   max_output_tokens=max_output_tokens, output_cap_nonanswer_pairs=output_cap_nonanswers)
     frame = pd.read_csv(source, dtype={'Master_Case_ID': str})
     if hashlib.sha256(source.read_bytes()).hexdigest() != before:
         raise RuntimeError('Source changed during read-only audit')
@@ -3681,6 +3697,7 @@ def audit_saved_collection(output_csv, models, expected_cases, max_output_tokens
     return dict(status='audit_only', final_df=frame, raw_df=frame, final_audit=audit,
                 final_source_csv=str(source), final_source_label='raw_audited_unpromoted',
                 source_sha256=before, inference_calls=0, unresolved_pairs=unresolved,
+                output_cap_nonanswer_pairs=output_cap_nonanswers,
                 evidence_source=evidence_source,
                 attempt_ledger=pd.DataFrame(attempt_ledger),
                 retry_review=pd.DataFrame(retry_review_table),

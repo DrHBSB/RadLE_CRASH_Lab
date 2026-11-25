@@ -17,6 +17,14 @@ def code(value):
     return value if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_.:/-]{1,160}', value) else None
 
 
+def computrix_reasoning_only_at_cap(metadata, output_cap):
+    completion = number(metadata.get('completion_tokens'))
+    return (metadata.get('transport') == 'computrix_direct'
+            and metadata.get('finish_reason') == 'length'
+            and completion is not None and completion >= output_cap
+            and completion == number(metadata.get('reasoning_tokens')))
+
+
 def evidence_record(key, state, max_output_tokens=32768):
     case, model = json.loads(key)
     value = state.get('value') or {}
@@ -55,6 +63,10 @@ def evidence_record(key, state, max_output_tokens=32768):
         classification, observation, basis = 'local_processing_failure', 'A response was received, but local processing or persistence failed.', 'recorded_execution_stage'
     elif value.get('execution_stage') == 'local_preparation':
         classification, observation, basis = 'local_preparation_failure', 'Local preparation failed before entering the HTTP call.', 'recorded_execution_stage'
+    elif computrix_reasoning_only_at_cap(metadata, max_output_tokens):
+        classification = 'output_cap_reached_without_final_answer'
+        observation = 'Computrix reached the output cap and reported all completion tokens as reasoning.'
+        basis = 'response_metadata'
     elif value.get('reason') == 'missing_readable_reasoning':
         classification, observation, basis = 'missing_readable_reasoning', 'Validation flag: missing readable reasoning.', 'response_validation'
     elif value.get('remote_outcome_unknown') or state['status'] == 'uncertain':

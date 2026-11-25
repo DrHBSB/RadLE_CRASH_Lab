@@ -202,6 +202,8 @@ class ComputrixMorningClient:
 
     def create(self, *, model, native_payload, extra_body):
         from openai import APITimeoutError
+        from radle_attempt_artifacts import response_metadata
+        from radle_error_evidence import computrix_reasoning_only_at_cap
 
         if (model != COMPUTRIX_ID or native_payload.get('model') != COMPUTRIX_ID
                 or extra_body.get('transport') != self.transport_name):
@@ -215,8 +217,12 @@ class ComputrixMorningClient:
         choice = (raw.get('choices') or [{}])[0]
         message = choice.get('message') or {}
         usage = raw.get('usage') or {}
+        metadata = dict(response_metadata(raw), transport=self.transport_name)
+        answer = message.get('content')
+        if computrix_reasoning_only_at_cap(metadata, native_payload['max_tokens']):
+            answer = ''  # Preserve the trace in the native receipt without parsing it as an answer.
         return normalized(raw, raw.get('id'), raw.get('model'), 'Computrix', self.transport_name,
-                          message.get('content'), message.get('reasoning_content'),
+                          answer, message.get('reasoning_content'),
                           usage.get('prompt_tokens'), usage.get('completion_tokens'),
                           (usage.get('completion_tokens_details') or {}).get('reasoning_tokens'),
                           choice.get('finish_reason'), {'stop'}, {'length'}, {'content_filter'})

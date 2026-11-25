@@ -102,7 +102,8 @@ class SharedAdmissionTests(unittest.TestCase):
         setup = ''.join(cells[0]['source'])
         lingsante_path = root / 'configs/radle_collection_lingsante_computrix.json'
         lingsante = admission.load_config(lingsante_path)
-        self.assertIn(f'REPO_REF = "{lingsante["contract_release"]}"', setup)
+        self.assertIn('REPO_REF = "codex/radle-morning-lingsante-computrix-cap-audit-20261125"', setup)
+        self.assertEqual(lingsante['contract_release'], 'codex/radle-morning-lingsante-computrix-repair-20261124')
         self.assertIn(f'CONFIG_FILENAME = "{lingsante_path.name}"', setup)
         self.assertNotIn('gpt62_private_final', setup)
         self.assertNotIn('GITHUB_TOKEN', setup)
