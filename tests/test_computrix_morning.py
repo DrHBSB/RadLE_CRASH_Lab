@@ -174,3 +174,50 @@ def test_read_only_audit_projects_only_the_latest_verified_cap_nonanswers(monkey
     assert audit['inference_calls'] == 0 and audit['unresolved_pairs'] == []
     assert admission.saved_collection_complete(benchmark, {'raw_results_csv': path}, [MODEL],
                                                {'expected_cases': 1, 'output_cap': 32768})
+
+
+def test_same_config_repair_grants_only_archived_target_and_resumes_once(monkeypatch):
+    import radle_attempt_artifacts as artifacts
+    import radle_job_queue as queue
+    import radle_retry_policy as retry
+
+    name = MODEL['name']
+    identity = dict(case='43', model=name, journal_attempt=1)
+    value = dict(request_identity=identity, response_receipt={'sha256': 'fixture'})
+    state = dict(status='flagged', attempts=1, value=value)
+    raw = deepcopy(WIRE)
+    raw['transport'] = 'computrix_direct'
+    raw['choices'][0]['finish_reason'] = 'length'
+    raw['usage'].update(completion_tokens=32768, completion_tokens_details={'reasoning_tokens': 32768})
+    monkeypatch.setattr(artifacts, 'read_verified', lambda receipt: {
+        'identity': identity, 'stage': 'response_received', 'payload': raw,
+    })
+    policy = retry.computrix_cap_repair_policy()
+    key = queue.encode(['43', name])
+    assert not retry.eligible(state, dict(policy, id='generic'))
+    assert not retry.eligible(dict(state, value=dict(value, request_identity=dict(identity, case='99'))), policy)
+    with pytest.raises(ValueError, match='key differs'):
+        retry.event_for(queue.encode(['170', name]), state, policy)
+    event = retry.event_for(key, state, policy)
+    retry.apply(state, event)
+    assert state['repair_attempt'] == 3 and retry.resumable(state, policy)
+    assert not retry.eligible(state, policy)
+    assert retry.resumable(dict(state, attempts=2, status='retry'), policy)
+    assert not retry.resumable(dict(state, attempts=2, status='flagged'), policy)
+    assert not retry.resumable(dict(state, attempts=3, status='failed'), policy)
+
+
+def test_private_promotion_waits_for_both_targeted_outcomes():
+    import pandas as pd
+    import radle_retry_policy as retry
+
+    rows = [dict(case=c, model=m, retry_policy_id=retry.COMPUTRIX_CAP_REPAIR_ID)
+            for c, m in sorted(retry.COMPUTRIX_CAP_REPAIR_PAIRS)]
+    audit = dict(attempt_ledger=pd.DataFrame(rows), output_cap_nonanswer_pairs=[], unresolved_pairs=[])
+    retry.require_computrix_cap_repair_closed(audit)
+    failure = dict(Master_Case_ID='43', model=MODEL['name'], status='failed', attempts=3)
+    retry.require_computrix_cap_repair_closed(dict(audit, unresolved_pairs=[failure]))
+    with pytest.raises(RuntimeError, match='requires closed outcomes'):
+        retry.require_computrix_cap_repair_closed(dict(audit, unresolved_pairs=[dict(failure, attempts=2)]))
+    with pytest.raises(RuntimeError, match='requires closed outcomes'):
+        retry.require_computrix_cap_repair_closed(dict(audit, attempt_ledger=pd.DataFrame(rows[:1])))

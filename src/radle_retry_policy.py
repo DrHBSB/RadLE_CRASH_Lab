@@ -10,6 +10,24 @@ RATE_LIMIT_SECOND_ID = 'radle-morning-openrouter-429-second-v1'
 RATE_LIMIT_REPAIR_IDS = (RATE_LIMIT_FOLLOWUP_ID, RATE_LIMIT_SECOND_ID)
 CONTENT_FILTER_FOLLOWUP_ID = 'radle-morning-openrouter-content-filter-followup-v1'
 CONTENT_FILTER_SECOND_ID = 'radle-morning-openrouter-content-filter-second-v1'
+COMPUTRIX_CAP_REPAIR_ID = 'radle-lingsante-archived-cap-repair-20261126'
+COMPUTRIX_CAP_REPAIR_PAIRS = frozenset((case, 'lingsante_3_1_air_vl_computrix') for case in ('43', '170'))
+
+
+def archived_computrix_cap_reply(state):
+    from radle_attempt_artifacts import read_verified, response_metadata
+    from radle_error_evidence import computrix_reasoning_only_at_cap
+
+    value = state.get('value', {})
+    identity = value.get('request_identity') or {}
+    receipt = value.get('response_receipt')
+    if (state['status'] != 'flagged' or state['attempts'] != 1 or not receipt
+            or (identity.get('case'), identity.get('model')) not in COMPUTRIX_CAP_REPAIR_PAIRS):
+        return False
+    artifact = read_verified(receipt)
+    return (identity.get('journal_attempt') == 1 and artifact['identity'] == identity
+            and artifact['stage'] == 'response_received'
+            and computrix_reasoning_only_at_cap(response_metadata(artifact['payload']), 32768))
 
 
 def validate(policy):
@@ -55,6 +73,9 @@ def eligible(state, policy):
     value = state.get('value', {})
     status = state['status']
     authorizations = state.get('retry_authorizations', [])
+    if policy['id'] == COMPUTRIX_CAP_REPAIR_ID:
+        return (not authorizations and not state.get('repair_attempt')
+                and policy == computrix_cap_repair_policy() and archived_computrix_cap_reply(state))
     if (policy['id'] in authorizations
             or status in {'success', 'flagged', 'rejected', 'blocked'}
             or value.get('repair_outcome') in {'rejected', 'blocked'}):
@@ -119,12 +140,14 @@ def eligible(state, policy):
 def event_for(key, state, policy):
     if not eligible(state, policy):
         raise ValueError('Pair is not eligible for this retry policy')
+    verify_computrix_cap_key(key, state, policy)
     return dict(type='retry_pass_authorized', key=key, attempt=state['attempts'] + policy['attempts_per_pair'],
                 policy=dict(policy), prior_sha256=fingerprint(state))
 
 
 def apply(state, event):
     policy = validate(event['policy'])
+    verify_computrix_cap_key(event['key'], state, policy)
     if (not eligible(state, policy) or event['attempt'] != state['attempts'] + policy['attempts_per_pair']
             or event.get('prior_sha256') != fingerprint(state)):
         raise ValueError('Retry authorization does not match prior evidence')
@@ -142,4 +165,29 @@ def resumable(state, policy):
             and state['attempts'] < state['repair_attempt']
             and (before_first or (not state.get('value', {}).get('remote_outcome_unknown')
                  and state.get('value', {}).get('repair_outcome') not in {'quota', 'blocked', 'rejected', 'uncertain'}))
-            and state['status'] not in {'success', 'flagged', 'rejected', 'blocked'})
+            and (state['status'] not in {'success', 'flagged', 'rejected', 'blocked'}
+                 or (policy['id'] == COMPUTRIX_CAP_REPAIR_ID and before_first
+                     and archived_computrix_cap_reply(state))))
+
+
+def computrix_cap_repair_policy():
+    return dict(id=COMPUTRIX_CAP_REPAIR_ID, max_pairs=len(COMPUTRIX_CAP_REPAIR_PAIRS), attempts_per_pair=2,
+                spacing_seconds=60, include_uncertain=False, include_quota=False, include_exhausted=False)
+
+
+def verify_computrix_cap_key(key, state, policy):
+    if policy['id'] == COMPUTRIX_CAP_REPAIR_ID:
+        identity = state.get('value', {}).get('request_identity') or {}
+        if json.loads(key) != [identity.get('case'), identity.get('model')]:
+            raise ValueError('Computrix cap repair key differs from its archived response')
+
+
+def require_computrix_cap_repair_closed(audit):
+    ledger = audit['attempt_ledger']
+    grants = ledger.loc[ledger['retry_policy_id'].eq(COMPUTRIX_CAP_REPAIR_ID)] if 'retry_policy_id' in ledger else ledger.iloc[:0]
+    granted = set(zip(grants['case'], grants['model']))
+    pending = audit.get('unresolved_pairs', [])
+    if (granted != COMPUTRIX_CAP_REPAIR_PAIRS or audit.get('output_cap_nonanswer_pairs')
+            or any((str(p['Master_Case_ID']), p['model']) not in COMPUTRIX_CAP_REPAIR_PAIRS
+                   or p['status'] != 'failed' or p['attempts'] != 3 for p in pending)):
+        raise RuntimeError('Private promotion requires closed outcomes from the two authorized Computrix repairs')

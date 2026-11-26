@@ -53,6 +53,7 @@ def read_ledger(journal, manifest):
                     row['observation'] = 'Scheduler reserved attempt before submitting worker; HTTP delivery not established.'
                 elif kind and (kind.startswith('repair_') or kind == 'retry_pass_authorized'):
                     row['observation'] = 'Durable permission for an additional attempt; not proof of dispatch.'
+                    row['retry_policy_id'] = (event.get('policy') or {}).get('id')
                 records.append(row)
     visit(Path(journal))
     # A response can be durably archived even if the following journal append
