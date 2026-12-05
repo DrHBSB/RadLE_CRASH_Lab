@@ -170,6 +170,10 @@ def prepare(rb, dataset_root, config, request=request_json, key=None, preflight_
                     source_contract_sha256=hashlib.sha256(source_bytes).hexdigest(),
                     collection_models=[model['name'] for model in new_models],
                     ordinary_attempts=config['ordinary_attempts'], retry_authorization=config['retry_authorization'])
+    if config.get('transport') == 'vllm_direct':
+        if getattr(preflight_transport, 'transport_name', None) != 'vllm_direct':
+            raise RuntimeError('E4B admission requires the authenticated vLLM transport')
+        contract['route_sha256'] = preflight_transport.route_sha256
     target = Path(paths['run_root']) / 'collection_contract.json'
     receipt_path = target.parent / 'cohort_admission.json'
     output = Path(paths['raw_results_csv'])

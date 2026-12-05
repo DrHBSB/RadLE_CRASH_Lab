@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "parent_run": "lingsante_3_1_air_vl_computrix_20261124",
+  "run_label": "medgemma_2_e4b_vllm_20261205",
+  "contract_release": "codex/radle-morning-medgemma2-e4b-20261205",
+  "expected_cases": 200,
+  "output_cap": 32768,
+  "concurrency": 1,
+  "ordinary_attempts": 2,
+  "automatic_repair": true,
+  "retry_authorization": {
+    "id": "radle-medgemma2-e4b-vllm-20261205",
+    "max_pairs": 200,
+    "attempts_per_pair": 2,
+    "spacing_seconds": 60,
+    "include_uncertain": false,
+    "include_quota": false,
+    "include_exhausted": true
+  },
+  "new_models": [
+    {
+      "name": "medgemma_2_e4b_vllm",
+      "id": "medgemma-2-e4b",
+      "checkpoint": "google/medgemma-2-E4B-it",
+      "provider": "vllm_direct",
+      "max_transport_attempts": 1,
+      "omit_sampling": true,
+      "require_readable_reasoning": true,
+      "supported_reasoning_efforts": [],
+      "expected_provider": "vLLM",
+      "expected_returned_model_ids": ["medgemma-2-e4b"],
+      "vllm_settings": {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 64,
+        "chat_template_kwargs": {"enable_thinking": true}
+      }
+    }
+  ],
+  "finalize_private": false,
+  "transport": "vllm_direct"
+}

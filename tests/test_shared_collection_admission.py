@@ -78,7 +78,7 @@ class SharedAdmissionTests(unittest.TestCase):
         fields['Reasoning_Raw_model'] = 'A circular shape is visible.'
         self.assertEqual(preflight.validate_smoke_fields(fields, {'name': 'model', 'require_readable_reasoning': True}), 28)
 
-    def test_morning_launches_lingsante_and_supports_openrouter_config(self):
+    def test_morning_launches_medgemma_and_supports_openrouter_config(self):
         import radle_benchmark as rb
 
         root = Path(__file__).resolve().parents[1]
@@ -102,9 +102,14 @@ class SharedAdmissionTests(unittest.TestCase):
         setup = ''.join(cells[0]['source'])
         lingsante_path = root / 'configs/radle_collection_lingsante_computrix.json'
         lingsante = admission.load_config(lingsante_path)
-        self.assertIn('REPO_REF = "codex/radle-morning-lingsante-computrix-cap-repair-20261126"', setup)
+        e4b_path = root / 'configs/radle_collection_medgemma2_e4b.json'
+        e4b = admission.load_config(e4b_path)
+        self.assertIn(f'REPO_REF = "{e4b["contract_release"]}"', setup)
+        self.assertIn(f'CONFIG_FILENAME = "{e4b_path.name}"', setup)
+        self.assertEqual(e4b['parent_run'], lingsante['run_label'])
+        self.assertIn('userdata.get("RADLE_VLLM_BASE_URL")', code)
+        self.assertIn('userdata.get("RADLE_VLLM_API_KEY")', code)
         self.assertEqual(lingsante['contract_release'], 'codex/radle-morning-lingsante-computrix-repair-20261124')
-        self.assertIn(f'CONFIG_FILENAME = "{lingsante_path.name}"', setup)
         self.assertNotIn('gpt62_private_final', setup)
         self.assertNotIn('GITHUB_TOKEN', setup)
         config = admission.load_config(root / 'configs/radle_collection.json')

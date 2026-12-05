@@ -347,7 +347,7 @@ def collect(rb, *, client, image_folder, output_csv, models, test_limit=None,
     # SDK retries would otherwise multiply the persisted scheduler budget.
     single_client = client.with_options(max_retries=0, timeout=600)
     transport_name = getattr(single_client, 'transport_name', None)
-    direct_morning = transport_name in {'anthropic_gemini_direct', 'computrix_direct'}
+    direct_morning = transport_name in {'anthropic_gemini_direct', 'computrix_direct', 'vllm_direct'}
     direct_transport = direct_morning or transport_name == 'google_gemini_direct'
     sensitive_values = (single_client.sensitive_values if direct_morning
                         else (getattr(single_client, 'api_key', None),))
