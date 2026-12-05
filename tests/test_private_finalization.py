@@ -99,14 +99,40 @@ class PrivateFinalizationTests(unittest.TestCase):
         self.assertFalse(Path(self.paths['final_results_csv']).exists())
 
     def test_notebook_finalization_mode_is_read_only_and_keyless(self):
-        cfg=json.loads((ROOT/'configs/radle_collection.json').read_text())
-        self.assertTrue(cfg['finalize_private'])
-        nb=json.loads((ROOT/'notebooks/RadLE_v1_5_Morning.ipynb').read_text(encoding='utf-8'))
+        nb=json.loads((ROOT/'notebooks/RadLE_MedGemma2_E4B_Private_Finalize.ipynb').read_text(encoding='utf-8'))
         self.assertEqual(len(nb['cells']),4)
         code=[''.join(c['source']) for c in nb['cells']]
         for s in code:compile(s,'notebook','exec')
-        self.assertIn('if _FINALIZE_PRIVATE:',code[1])
-        self.assertIn('openrouter_client = None',code[1])
-        self.assertIn('and not CONFIG.get("finalize_private", False)',code[2])
-        self.assertIn('audit_only=CONFIG.get("finalize_private", False) or',code[3])
+        self.assertNotIn('userdata', '\n'.join(code))
+        self.assertNotIn('run_autonomous_openrouter_workflow', '\n'.join(code))
+        self.assertIn('CONFIG["finalize_private"] = True',code[1])
+        self.assertIn('ADMISSION_RECEIPT["saved_collection_complete"]',code[2])
         self.assertIn('radle_private_finalization.finalize(',code[3])
+
+    def test_vllm_private_promotion_requires_clean_and_verified_new_arm_only(self):
+        self.cfg['transport'] = 'vllm_direct'
+        self.cohort[1]['expected_returned_model_ids'] = ['medgemma-2-e4b']
+        table = self.audit['audit']
+        cleaned = table['model'].eq('new')
+        table.loc[cleaned, 'bucket'] = 'accepted'
+        rows = [dict(
+            event='result', scheduler_status='success', case=str(c), model='new',
+            transport='vllm_direct', returned_provider_model='medgemma-2-e4b',
+            response_evidence_source='verified_response_artifact', event_attempt=1,
+            response_attempt=1, finish_reason='stop', prompt_tokens=6,
+            completion_tokens=7, readable_reasoning_chars=11,
+        ) for c in range(1, 4)]
+        audit = dict(final_df=self.frame, unresolved_pairs=[], final_audit={
+            'bucket_summary': pd.DataFrame([dict(bucket='accepted', cells=3)])},
+            attempt_ledger=pd.DataFrame(rows))
+        self.rb.audit_saved_collection = lambda *a: audit
+        self.rb.audit_repair_target_count = lambda a: 0
+        audit['attempt_ledger'].loc[0, 'response_evidence_source'] = 'response_metadata'
+        with self.assertRaisesRegex(RuntimeError,'verified final response artifact'):
+            self.finalize()
+        self.assertFalse(Path(self.paths['final_manifest_json']).exists())
+        audit['attempt_ledger'].loc[0, 'response_evidence_source'] = 'verified_response_artifact'
+        manifest = self.finalize()
+        self.assertEqual(manifest['outcome_counts'], dict(accepted=4, analysis_flag=1, failed=1))
+        self.assertEqual(manifest['inference_calls'], 0)
+        self.assertEqual(self.finalize(), manifest)

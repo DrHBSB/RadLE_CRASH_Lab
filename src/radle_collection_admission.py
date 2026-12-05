@@ -170,11 +170,20 @@ def prepare(rb, dataset_root, config, request=request_json, key=None, preflight_
                     source_contract_sha256=hashlib.sha256(source_bytes).hexdigest(),
                     collection_models=[model['name'] for model in new_models],
                     ordinary_attempts=config['ordinary_attempts'], retry_authorization=config['retry_authorization'])
-    if config.get('transport') == 'vllm_direct':
-        if getattr(preflight_transport, 'transport_name', None) != 'vllm_direct':
-            raise RuntimeError('E4B admission requires the authenticated vLLM transport')
-        contract['route_sha256'] = preflight_transport.route_sha256
     target = Path(paths['run_root']) / 'collection_contract.json'
+    if config.get('transport') == 'vllm_direct':
+        if config.get('finalize_private'):
+            if not target.is_file():
+                raise RuntimeError('Private finalization requires the saved vLLM collection contract')
+            route_hash = json.loads(target.read_text(encoding='utf-8')).get('route_sha256')
+            if (not isinstance(route_hash, str) or len(route_hash) != 64
+                    or any(c not in '0123456789abcdef' for c in route_hash)):
+                raise RuntimeError('Saved vLLM route fingerprint is missing or invalid')
+            contract['route_sha256'] = route_hash
+        elif getattr(preflight_transport, 'transport_name', None) != 'vllm_direct':
+            raise RuntimeError('E4B admission requires the authenticated vLLM transport')
+        else:
+            contract['route_sha256'] = preflight_transport.route_sha256
     receipt_path = target.parent / 'cohort_admission.json'
     output = Path(paths['raw_results_csv'])
     source_csv = source_root / 'raw/results.csv'
@@ -244,9 +253,10 @@ def prepare(rb, dataset_root, config, request=request_json, key=None, preflight_
         routes = ([dict(mode='saved_evidence_only', inference_calls=0)] if complete or config.get('finalize_private')
                   else live_preflight())
     receipt = dict(receipt, saved_collection_complete=complete)
-    from datetime import datetime, timezone
-    stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
-    (target.parent / ('route_preflight_' + stamp + '.json')).write_text(json.dumps(routes, indent=2) + '\n')
+    if not (config.get('transport') == 'vllm_direct' and config.get('finalize_private')):
+        from datetime import datetime, timezone
+        stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
+        (target.parent / ('route_preflight_' + stamp + '.json')).write_text(json.dumps(routes, indent=2) + '\n')
     return paths, cohort, new_models, receipt
 
 
