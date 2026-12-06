@@ -104,8 +104,12 @@ class SharedAdmissionTests(unittest.TestCase):
         lingsante = admission.load_config(lingsante_path)
         e4b_path = root / 'configs/radle_collection_medgemma2_e4b.json'
         e4b = admission.load_config(e4b_path)
-        self.assertIn(f'REPO_REF = "{e4b["contract_release"]}"', setup)
-        self.assertIn(f'CONFIG_FILENAME = "{e4b_path.name}"', setup)
+        moe_path = root / 'configs/radle_collection_medgemma2_26b.json'
+        moe = admission.load_config(moe_path)
+        self.assertIn(f'REPO_REF = "{moe["contract_release"]}"', setup)
+        self.assertIn(f'CONFIG_FILENAME = "{moe_path.name}"', setup)
+        self.assertEqual(moe['parent_run'], e4b['run_label'])
+        self.assertIn('model_id=_client_config["new_models"][0]["id"]', code)
         self.assertEqual(e4b['parent_run'], lingsante['run_label'])
         self.assertIn('userdata.get("RADLE_VLLM_BASE_URL")', code)
         self.assertIn('userdata.get("RADLE_VLLM_API_KEY")', code)

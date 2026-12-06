@@ -1,9 +1,10 @@
-"""Direct Morning transport for the verified MedGemma 2 E4B serving profile."""
+"""Direct Morning transport for verified MedGemma 2 serving profiles."""
 
 import base64
 from hashlib import sha256
 from io import BytesIO
 import json
+import re
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
@@ -15,6 +16,7 @@ from radle_direct_morning import normalized
 
 MODEL_ID = "medgemma-2-e4b"
 CHECKPOINT = "google/medgemma-2-E4B-it"
+CHECKPOINTS = {MODEL_ID: CHECKPOINT, "medgemma-2-26b": "google/medgemma-2-26B-A4B-it"}
 SETTINGS = {"temperature": 1.0, "top_p": 0.95, "top_k": 64,
             "chat_template_kwargs": {"enable_thinking": True}}
 OUTPUT_CAP = 32768
@@ -23,7 +25,10 @@ OUTPUT_CAP = 32768
 class VllmMorningClient:
     transport_name = "vllm_direct"
 
-    def __init__(self, base_url, api_key):
+    def __init__(self, base_url, api_key, model_id=MODEL_ID):
+        if model_id not in CHECKPOINTS:
+            raise ValueError("Unknown MedGemma 2 serving profile")
+        self.model_id = model_id
         base = (base_url or "").strip().rstrip("/")
         target = urlsplit(base)
         if (target.scheme != "https" or not target.hostname
@@ -45,28 +50,28 @@ class VllmMorningClient:
         return self
 
     def prepare_request(self, model, params):
-        if (model.get("id") != MODEL_ID or model.get("provider") != self.transport_name
-                or model.get("checkpoint") != CHECKPOINT or model.get("vllm_settings") != SETTINGS
-                or model.get("expected_returned_model_ids") != [MODEL_ID]
+        if (model.get("id") != self.model_id or model.get("provider") != self.transport_name
+                or model.get("checkpoint") != CHECKPOINTS[self.model_id] or model.get("vllm_settings") != SETTINGS
+                or model.get("expected_returned_model_ids") != [self.model_id]
                 or model.get("expected_provider") != "vLLM"
                 or set(params) != {"model", "max_tokens", "messages"}
-                or params["model"] != MODEL_ID or params["max_tokens"] != OUTPUT_CAP):
-            raise ValueError("Request differs from the verified E4B Morning profile")
+                or params["model"] != self.model_id or params["max_tokens"] != OUTPUT_CAP):
+            raise ValueError("Request differs from the verified MedGemma 2 Morning profile")
         message, = params["messages"]
         parts = message["content"]
         images = [part for part in parts if part["type"] == "image_url"]
         prompts = [part for part in parts if part["type"] == "text"]
         if message["role"] != "user" or not 1 <= len(images) <= 5 or len(prompts) != 1 or len(parts) != len(images) + 1:
-            raise ValueError("E4B requires one user prompt and one to five ordered images")
+            raise ValueError("MedGemma 2 requires one user prompt and one to five ordered images")
         extra = {"top_k": SETTINGS["top_k"], "chat_template_kwargs": SETTINGS["chat_template_kwargs"]}
-        payload = dict(model=MODEL_ID, max_tokens=OUTPUT_CAP, temperature=SETTINGS["temperature"],
+        payload = dict(model=self.model_id, max_tokens=OUTPUT_CAP, temperature=SETTINGS["temperature"],
                        top_p=SETTINGS["top_p"], extra_body=extra,
                        messages=[{"role": "user", "content": images + prompts}])
-        return model, dict(model=MODEL_ID, native_payload=payload,
+        return model, dict(model=self.model_id, native_payload=payload,
                            extra_body=dict(transport=self.transport_name, **SETTINGS))
 
     def create(self, *, model, native_payload, extra_body):
-        if (model != MODEL_ID or native_payload.get("model") != MODEL_ID
+        if (model != self.model_id or native_payload.get("model") != self.model_id
                 or extra_body.get("transport") != self.transport_name):
             raise ValueError("No vLLM route for the requested checkpoint")
         try:
@@ -98,14 +103,16 @@ class VllmMorningClient:
             listed = {item.id for item in self._client.models.list()}
         except APIError as exc:
             raise RuntimeError(f"Authenticated vLLM model list failed ({getattr(exc, 'status_code', type(exc).__name__)})") from None
-        if MODEL_ID not in listed:
-            raise RuntimeError("Expected E4B alias is absent from the authenticated vLLM model list")
+        if self.model_id not in listed:
+            raise RuntimeError("Expected MedGemma 2 alias is absent from the authenticated vLLM model list")
         shapes = ("circle", "circle", "square", "circle", "circle")
         parts = []
-        for shape in shapes:
+        for index, shape in enumerate(shapes):
             image = Image.new("RGB", (256, 256), "white")
             draw = ImageDraw.Draw(image)
-            (draw.ellipse if shape == "circle" else draw.rectangle)((48, 48, 208, 208), fill="black")
+            inset = 48 if self.model_id == MODEL_ID else 36 + 6 * index
+            (draw.ellipse if shape == "circle" else draw.rectangle)((inset, inset, 256-inset, 256-inset),
+                                                                    fill="black")
             buffer = BytesIO()
             image.save(buffer, format="PNG")
             parts.append({"type": "image_url", "image_url": {"url":
@@ -115,22 +122,24 @@ class VllmMorningClient:
                       'four and five. Reply with one JSON object using "diagnosis" for the single shape '
                       'name as a string and "likert_score" for an integer from 0 through 4. Example format '
                       'only: {"diagnosis":"triangle","likert_score":4}. Do not add prose or Markdown.'})
-        _, params = self.prepare_request(model, dict(model=MODEL_ID, max_tokens=config["output_cap"],
+        _, params = self.prepare_request(model, dict(model=self.model_id, max_tokens=config["output_cap"],
                                                    messages=[{"role": "user", "content": parts}]))
         try:
             response = self.create(**params)
         except (APIError, TimeoutError) as exc:
-            raise RuntimeError(f"E4B synthetic preflight failed ({getattr(exc, 'status_code', type(exc).__name__)})") from None
+            raise RuntimeError(f"MedGemma 2 synthetic preflight failed ({getattr(exc, 'status_code', type(exc).__name__)})") from None
         choice = response.choices[0]
         usage = response.usage
         try:
-            answer = json.loads(choice.message.content)
+            content = choice.message.content.strip()
+            fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", content, flags=re.IGNORECASE | re.DOTALL)
+            answer = json.loads(fenced.group(1) if fenced else content)
             shape = answer["diagnosis"].strip().casefold()
             score = answer["likert_score"]
         except (ValueError, TypeError, KeyError, AttributeError):
-            raise RuntimeError("E4B preflight did not return the required final JSON") from None
+            raise RuntimeError("MedGemma 2 preflight did not return the required final JSON") from None
         checks = {
-            "identity": response.model == MODEL_ID,
+            "identity": response.model == self.model_id,
             "finish": choice.finish_reason == "stop",
             "image answer": shape == shapes[2],
             "likert": type(score) is int and 0 <= score <= 4,
@@ -140,7 +149,7 @@ class VllmMorningClient:
         }
         failed = [name for name, passed in checks.items() if not passed]
         if failed:
-            raise RuntimeError("E4B preflight failed: " + ", ".join(failed))
+            raise RuntimeError("MedGemma 2 preflight failed: " + ", ".join(failed))
         receipt = dict(transport=self.transport_name, returned_model=response.model,
                        generation_id=response.id, image_count=len(shapes), output_cap=OUTPUT_CAP,
                        prompt_tokens=usage.prompt_tokens, completion_tokens=usage.completion_tokens,

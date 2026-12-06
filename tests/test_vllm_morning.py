@@ -55,17 +55,20 @@ def test_vllm_refuses_to_send_credentials_to_ambiguous_urls(url):
         VllmMorningClient(url, "fixture-key")
 
 
-def test_five_image_preflight_caches_only_a_verified_full_budget_response():
-    config = load_config(Path(__file__).resolve().parents[1] / "configs/radle_collection_medgemma2_e4b.json")
+@pytest.mark.parametrize("variant", ["e4b", "26b"])
+def test_five_image_preflight_caches_only_a_verified_full_budget_response(variant):
+    config = load_config(Path(__file__).resolve().parents[1] / f"configs/radle_collection_medgemma2_{variant}.json")
     model, = config["new_models"]
-    client = VllmMorningClient("https://fixture.invalid/v1", "fixture-key")
+    client = VllmMorningClient("https://fixture.invalid/v1", "fixture-key", model_id=model["id"])
     client._client = Mock()
     client._client.models.list.return_value = [SimpleNamespace(id=model["id"])]
     create = client._client.chat.completions.create
     create.return_value = ChatCompletion.model_validate(dict(
         id="fixture", object="chat.completion", created=1, model=model["id"],
         choices=[dict(index=0, finish_reason="stop", message=dict(
-            role="assistant", content='{"diagnosis":"square","likert_score":4}', reasoning="Middle shape."))],
+                    role="assistant", content=('{"diagnosis":"square","likert_score":4}' if variant == "e4b"
+                        else '```json\n{"diagnosis":"square","likert_score":4}\n```'),
+                    reasoning="Middle shape."))],
         usage=dict(prompt_tokens=5500, completion_tokens=30, total_tokens=5530)))
     receipt, = client.preflight(config, [model])
     assert receipt["pass"] and receipt["image_count"] == 5 and receipt["reasoning_tokens"] is None
@@ -73,7 +76,10 @@ def test_five_image_preflight_caches_only_a_verified_full_budget_response():
     assert request["max_tokens"] == 32768
     parts = request["messages"][0]["content"]
     assert [part["type"] for part in parts] == ["image_url"] * 5 + ["text"]
-    assert parts[0] == parts[1] == parts[3] == parts[4] and parts[2] != parts[0]
+    if variant == "e4b":
+        assert parts[0] == parts[1] == parts[3] == parts[4] and parts[2] != parts[0]
+    else:
+        assert len({part["image_url"]["url"] for part in parts[:5]}) == 5
     assert client.spending_preflight([model], 32768)["routes"] == [receipt]
     assert create.call_count == 1
 
