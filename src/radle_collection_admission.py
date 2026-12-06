@@ -26,13 +26,35 @@ def load_config(path):
                                or not backup.startswith('results_BACKUP_')
                                or not backup.endswith('.csv') or '/' in backup or '\\' in backup):
         raise ValueError('Invalid required parent backup name')
-    allowed_concurrency = {1, 2} if config.get('transport') == 'computrix_direct' else {1}
+    allowed_concurrency = {1, 2} if config.get('transport') in {'computrix_direct', 'gemini_direct'} else {1}
     if (type(config['expected_cases']) is not int or config['expected_cases'] < 1
             or config['ordinary_attempts'] != 2 or config['output_cap'] < 1
             or type(config['concurrency']) is not int or config['concurrency'] not in allowed_concurrency):
         raise ValueError('Invalid collection bounds')
     validate(config['retry_authorization'])
     return config
+
+
+def repeat_arm_configs(config):
+    """Derive sequential single-arm admissions from a repeat collection config."""
+    if config.get('transport') != 'gemini_direct' or config.get('finalize_private'):
+        raise ValueError('Repeat collection requires the direct Gemini collection mode')
+    parent = config['parent_run']
+    for model in config['new_models']:
+        count = model['repeats']
+        if type(count) is not int or count < 1:
+            raise ValueError('Repeat counts must be positive integers')
+        for number in range(1, count + 1):
+            arm = copy.deepcopy(config)
+            name = f"{model['name']}_repeat_{number}"
+            arm_model = {key: value for key, value in copy.deepcopy(model).items() if key != 'repeats'}
+            arm_model['name'] = name
+            arm.update(parent_run=parent, run_label=f"{config['run_label']}_{name}", new_models=[arm_model])
+            arm['retry_authorization'].update(id=arm['run_label'], max_pairs=config['expected_cases'])
+            if parent != config['parent_run']:
+                arm.pop('required_parent_backup', None)
+            yield arm
+            parent = arm['run_label']
 
 
 def with_parent_models(config, parent_models):

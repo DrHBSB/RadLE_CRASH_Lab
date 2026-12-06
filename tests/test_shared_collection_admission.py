@@ -78,7 +78,7 @@ class SharedAdmissionTests(unittest.TestCase):
         fields['Reasoning_Raw_model'] = 'A circular shape is visible.'
         self.assertEqual(preflight.validate_smoke_fields(fields, {'name': 'model', 'require_readable_reasoning': True}), 28)
 
-    def test_morning_launches_lingsante_and_supports_openrouter_config(self):
+    def test_morning_launches_gemini_repeats_and_supports_openrouter_config(self):
         import radle_benchmark as rb
 
         root = Path(__file__).resolve().parents[1]
@@ -102,9 +102,26 @@ class SharedAdmissionTests(unittest.TestCase):
         setup = ''.join(cells[0]['source'])
         lingsante_path = root / 'configs/radle_collection_lingsante_computrix.json'
         lingsante = admission.load_config(lingsante_path)
-        self.assertIn('REPO_REF = "codex/radle-morning-lingsante-computrix-cap-repair-20261126"', setup)
         self.assertEqual(lingsante['contract_release'], 'codex/radle-morning-lingsante-computrix-repair-20261124')
-        self.assertIn(f'CONFIG_FILENAME = "{lingsante_path.name}"', setup)
+        repeats_path = root / 'configs/radle_collection_gemini_repeats.json'
+        repeats = admission.load_config(repeats_path)
+        self.assertIn(f'REPO_REF = "{repeats["contract_release"]}"', setup)
+        self.assertIn(f'CONFIG_FILENAME = "{repeats_path.name}"', setup)
+        arms = list(admission.repeat_arm_configs(repeats))
+        models_by_arm = [arm['new_models'][0] for arm in arms]
+        self.assertEqual([model['id'] for model in models_by_arm],
+                         ['google/gemini-4-argon'] * 3 + ['google/gemini-4-carbon'] * 2
+                         + ['google/gemini-4-neon'] * 2)
+        self.assertEqual([model['extra']['reasoning']['effort'] for model in models_by_arm],
+                         ['high'] * 5 + ['xhigh'] * 2)
+        self.assertEqual([arm['parent_run'] for arm in arms],
+                         [repeats['parent_run']] + [arm['run_label'] for arm in arms[:-1]])
+        self.assertEqual(len({arm['retry_authorization']['id'] for arm in arms}), 7)
+        self.assertEqual(sum(arm['expected_cases'] for arm in arms), 1400)
+        self.assertTrue(all(arm['concurrency'] == 2 for arm in arms))
+        self.assertEqual(arms[0]['required_parent_backup'], 'results_BACKUP_0056.csv')
+        self.assertTrue(all('required_parent_backup' not in arm for arm in arms[1:]))
+        self.assertIn('promote_repeat=IS_REPEAT_COLLECTION and number == len(ARM_CONFIGS)', code)
         self.assertNotIn('gpt62_private_final', setup)
         self.assertNotIn('GITHUB_TOKEN', setup)
         config = admission.load_config(root / 'configs/radle_collection.json')

@@ -96,6 +96,11 @@ def finalize(rb, admission, paths, cohort, receipt, config):
         source_evidence_hashes=before, artifacts=files,
         failure_policy='Unresolved pairs have final_status=failed; original scheduler status and evidence retained',
         reasoning_policy='Saved reasoning flags retained without replacement requests')
+    if 'study_excluded_arms' in config:
+        excluded = set(config['study_excluded_arms'])
+        if not excluded <= names - {m['name'] for m in new}:
+            raise RuntimeError('Study exclusions must refer to inherited collection arms')
+        manifest['study_excluded_arms'] = sorted(excluded)
     unlocked()
     if hashes() != before or hashlib.sha256(source_bytes).hexdigest() != before['current_results']:
         raise RuntimeError('Source evidence changed during private finalization')

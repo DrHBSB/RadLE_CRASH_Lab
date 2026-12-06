@@ -24,6 +24,9 @@ DIRECT_MODELS = {
     'google/gemini-4-carbon': (
         'GEMINI_API_KEY', 'gemini-4-carbon',
         'https://generativelanguage.googleapis.com/v1beta/models/gemini-4-carbon'),
+    'google/gemini-4-argon': (
+        'GEMINI_API_KEY', 'gemini-4-argon',
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-4-argon'),
     'google/gemini-4-hydrogen': (
         'GEMINI_API_KEY', 'gemini-4-hydrogen',
         'https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen'),

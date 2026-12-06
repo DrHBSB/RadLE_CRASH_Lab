@@ -15,6 +15,7 @@ COMPUTRIX_BASE = 'https://maas-api.computrix.ai/v1'
 ROUTES = {
     'anthropic/claude-fable-5.2': ('anthropic_direct', ANTHROPIC_ID, 'Anthropic'),
     'google/gemini-4-carbon': ('google_gemini_direct', GEMINI_ID, 'Google AI Studio'),
+    'google/gemini-4-argon': ('google_gemini_direct', 'gemini-4-argon', 'Google AI Studio'),
     'google/gemini-4-hydrogen': ('google_gemini_direct', 'gemini-4-hydrogen', 'Google AI Studio'),
     'google/gemini-4-neon': ('google_gemini_direct', 'gemini-4-neon', 'Google AI Studio'),
 }
