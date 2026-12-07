@@ -3642,7 +3642,11 @@ def seed_completed_smoke_results(existing, smoke, models, expected_cases):
     return result
 
 
-def audit_saved_collection(output_csv, models, expected_cases, max_output_tokens):
+class AuditJournalAheadOfCheckpoint(RuntimeError):
+    """A valid journal advanced past a CSV-bound checkpoint."""
+
+
+def audit_saved_collection(output_csv, models, expected_cases, max_output_tokens, *, retry_policies=()):
     """Read-only audit, with non-mutating checkpoint validation if replay fails."""
     import radle_job_queue as queue
     source = pathlib.Path(output_csv)
@@ -3650,13 +3654,13 @@ def audit_saved_collection(output_csv, models, expected_cases, max_output_tokens
     if (folder / 'writer.lock').exists() or (folder / 'queue' / 'writer.lock').exists():
         raise RuntimeError('Audit refused while a writer lock exists')
     before = hashlib.sha256(source.read_bytes()).hexdigest()
-    checkpoint = json.loads((folder / 'checkpoint.json').read_text(encoding='utf-8'))
+    checkpoint_before = (folder / 'checkpoint.json').read_bytes()
+    checkpoint = json.loads(checkpoint_before)
     if checkpoint['csv_sha256'] != before:
         raise RuntimeError('Audit checkpoint CSV hash mismatch')
     journal = folder / 'queue' / 'events.jsonl'
     manifest = json.loads(journal.read_bytes().splitlines()[0])
     journal_before = file_sha256(journal)
-    checkpoint_before = (folder / 'checkpoint.json').read_bytes()
     evidence_source = 'strict_journal_replay'
     try:
         states = queue.replay(journal, manifest)
@@ -3664,9 +3668,21 @@ def audit_saved_collection(output_csv, models, expected_cases, max_output_tokens
         from radle_journal_recovery import recover
         states = recover(queue, journal, manifest, source, folder / 'checkpoint.json', validate_only=True)
         evidence_source = 'validated_csv_bound_checkpoint'
-    if set(states) != set(checkpoint['states']) or any(
-            (s['status'], s['attempts']) != (checkpoint['states'][k]['status'], checkpoint['states'][k]['attempts'])
-            for k, s in states.items()):
+    saved_states = checkpoint['states']
+    if set(states) != set(saved_states):
+        raise RuntimeError('Audit journal/checkpoint disagreement')
+    differences = [(saved_states[key], state) for key, state in states.items()
+                   if saved_states[key] != {field: state[field] for field in ('status', 'attempts')}]
+    if differences:
+        if (evidence_source == 'strict_journal_replay'
+                and all(old['status'] not in {'success', 'flagged'}
+                        and (new['attempts'] > old['attempts']
+                             or (new['attempts'] == old['attempts'] and old['status'] == 'uncertain'))
+                        for old, new in differences)):
+            if (file_sha256(journal) != journal_before or (folder / 'checkpoint.json').read_bytes() != checkpoint_before
+                    or (folder / 'writer.lock').exists() or (folder / 'queue' / 'writer.lock').exists()):
+                raise RuntimeError('Audit evidence changed or a writer started during audit')
+            raise AuditJournalAheadOfCheckpoint('Audit journal/checkpoint disagreement: journal is ahead')
         raise RuntimeError('Audit journal/checkpoint disagreement')
     unresolved = [dict(Master_Case_ID=json.loads(k)[0], model=json.loads(k)[1], status=s['status'], attempts=s['attempts'])
                   for k, s in states.items() if s['status'] not in {'success', 'flagged'}]
@@ -3677,6 +3693,10 @@ def audit_saved_collection(output_csv, models, expected_cases, max_output_tokens
     attempt_ledger = read_ledger(journal, manifest)
     retry_review_table = [retry_review(key, state, max_output_tokens)
                           for key, state in states.items() if state['status'] not in {'success', 'flagged'}]
+    from radle_retry_policy import resumable
+    repair_eligible_pairs = [json.loads(key) for key, state in states.items() if any(
+        queue.repair_candidate(state, policy, manifest['max_attempts']) or resumable(state, policy)
+        for policy in retry_policies)]
     # Review completed journal outcomes without reopening their dispatch state.
     audited_models = {m['name'] for m in (models or MODELS)}
     completed_attempts = {tuple(json.loads(key)): state['attempts'] for key, state in states.items()
@@ -3699,6 +3719,7 @@ def audit_saved_collection(output_csv, models, expected_cases, max_output_tokens
                 source_sha256=before, inference_calls=0, unresolved_pairs=unresolved,
                 output_cap_nonanswer_pairs=output_cap_nonanswers,
                 evidence_source=evidence_source,
+                repair_eligible_pairs=repair_eligible_pairs,
                 attempt_ledger=pd.DataFrame(attempt_ledger),
                 retry_review=pd.DataFrame(retry_review_table),
                 failure_inventory=pd.DataFrame(inventory),

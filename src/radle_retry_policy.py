@@ -44,6 +44,16 @@ def validate(policy):
     return policy
 
 
+def direct_repair_passes(base_policy):
+    """Use the same bounded direct repair policies for dispatch and closure."""
+    return (
+        base_policy,
+        dict(base_policy, id=TIMEOUT_REPLACEMENT_ID, attempts_per_pair=1,
+             include_uncertain=True, include_exhausted=False),
+        dict(base_policy, id=CAP_FOLLOWUP_ID, attempts_per_pair=1, include_exhausted=False),
+    )
+
+
 def basis(state):
     result = {k: state.get(k) for k in ('status', 'attempts', 'repair_attempt', 'repair_round',
                                      'retry_authorizations', 'retry_policy')} | {

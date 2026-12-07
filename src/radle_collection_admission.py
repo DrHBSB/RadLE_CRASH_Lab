@@ -49,7 +49,8 @@ def repeat_arm_configs(config):
             name = f"{model['name']}_repeat_{number}"
             arm_model = {key: value for key, value in copy.deepcopy(model).items() if key != 'repeats'}
             arm_model['name'] = name
-            arm.update(parent_run=parent, run_label=f"{config['run_label']}_{name}", new_models=[arm_model])
+            arm.update(parent_run=parent, run_label=f"{config['run_label']}_{name}", new_models=[arm_model],
+                       repeat_arm=True)
             arm['retry_authorization'].update(id=arm['run_label'], max_pairs=config['expected_cases'])
             if parent != config['parent_run']:
                 arm.pop('required_parent_backup', None)
@@ -275,10 +276,17 @@ def saved_collection_complete(rb, paths, models, config):
     checkpoint = folder / 'checkpoint.json'
     if not output.exists() or not checkpoint.exists():
         return False
+    repeat_arm = config.get('repeat_arm', False)
+    retry_policies = ()
+    if repeat_arm and config.get('automatic_repair'):
+        from radle_retry_policy import direct_repair_passes
+        retry_policies = direct_repair_passes(config['retry_authorization'])
     try:
-        result = rb.audit_saved_collection(output, models, config['expected_cases'], config['output_cap'])
+        result = rb.audit_saved_collection(output, models, config['expected_cases'], config['output_cap'],
+                                           retry_policies=retry_policies)
     except RuntimeError as exc:
-        if (str(exc) != 'Audit checkpoint CSV hash mismatch'
+        lag = repeat_arm and isinstance(exc, rb.AuditJournalAheadOfCheckpoint)
+        if ((str(exc) != 'Audit checkpoint CSV hash mismatch' and not lag)
                 or config.get('finalize_private')
                 or not all(path.is_file() for path in (
                     folder / 'baseline.csv', folder / 'baseline.json', folder / 'queue' / 'events.jsonl'))):
@@ -287,12 +295,22 @@ def saved_collection_complete(rb, paths, models, config):
         # A stale CSV/checkpoint pair cannot certify completion, but can be replayed.
         return False
     audit = result.get('final_audit')
-    if audit is None or result.get('unresolved_pairs'):
+    if audit is None or result.get('repair_eligible_pairs'):
         return False
+    unresolved = result.get('unresolved_pairs', [])
+    if unresolved:
+        if not repeat_arm or any(pair['status'] != 'failed' for pair in unresolved):
+            return False
+        actual = audit['repair_targets']
+        if set(zip(actual['Master_Case_ID'].astype(str), actual['model'])) != {
+            (str(pair['Master_Case_ID']), pair['model']) for pair in unresolved
+        }:
+            return False
     flags = audit.get('analysis_flags', [])
     terminal_nonanswers = result.get('output_cap_nonanswer_pairs', [])
-    return (rb.audit_repair_target_count(audit) == 0
-            and rb.audit_accepted_count(audit) + len(flags) + len(terminal_nonanswers) == config['expected_cases'] * len(models)
+    return (rb.audit_repair_target_count(audit) == len(unresolved)
+            and rb.audit_accepted_count(audit) + len(flags) + len(terminal_nonanswers) + len(unresolved)
+            == config['expected_cases'] * len(models)
             and all(audit.get(k) is None or len(audit[k]) == 0
                     for k in ('no_paid_cleanup', 'provider_content_blocks')))
 

@@ -12,6 +12,88 @@ import radle_collection_admission as admission
 
 
 class SharedAdmissionTests(unittest.TestCase):
+    def test_repeat_resumes_when_a_dispatched_cap_repair_is_ahead_of_checkpoint(self):
+        import radle_benchmark as rb
+        from radle_direct_morning import DirectMorningClient
+        import radle_job_queue as queue
+        from radle_retry_policy import CAP_FOLLOWUP_ID, TIMEOUT_REPLACEMENT_ID, event_for
+        from test_concurrent_collection import IntegrationTests
+
+        fixture = IntegrationTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        path = Path(__file__).resolve().parents[1] / 'configs/radle_collection_gemini_repeats.json'
+        config = next(arm for arm in admission.repeat_arm_configs(admission.load_config(path))
+                      if arm['new_models'][0]['id'] == 'google/gemini-4-carbon')
+        config['expected_cases'] = 2
+        config['retry_authorization']['max_pairs'] = 2
+        fixture.models = config['new_models']
+        fixture.client = DirectMorningClient(None, 'fixture-key')
+        ordinary = dict(test_limit=2, concurrency=1, max_attempts=2, max_output_tokens=32768,
+                        allow_partial_result=True, resume_blocked=True)
+        cap = {'modelVersion': 'gemini-4-carbon', 'responseId': 'capped',
+               'candidates': [{'finishReason': 'MAX_TOKENS', 'content': {'parts': []}}],
+               'usageMetadata': {'promptTokenCount': 10, 'candidatesTokenCount': 3,
+                                 'thoughtsTokenCount': 32765}}
+        answer = {'modelVersion': 'gemini-4-carbon', 'responseId': 'saved',
+                  'candidates': [{'finishReason': 'STOP', 'content': {'parts': [
+                      {'text': 'reasoning', 'thought': True},
+                      {'text': '{"diagnosis":"circle","likert_score":4}'}]}}],
+                  'usageMetadata': {'promptTokenCount': 10, 'candidatesTokenCount': 9, 'thoughtsTokenCount': 11}}
+        outcomes = iter([TimeoutError(), answer, cap])
+
+        def request(payload=None, native='gemini-4-carbon'):
+            if payload is None:
+                return {'name': 'models/' + native, 'thinking': True, 'outputTokenLimit': 32768,
+                        'supportedGenerationMethods': ['generateContent']}
+            result = next(outcomes)
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        with patch.object(fixture.client, '_gemini', side_effect=request) as provider:
+            fixture.run_collection(**ordinary)
+            timeout = dict(config['retry_authorization'], id=TIMEOUT_REPLACEMENT_ID, attempts_per_pair=1,
+                           include_uncertain=True, include_exhausted=False)
+            fixture.run_collection(**ordinary, retry_authorization=timeout)
+            journal = Path(str(fixture.output) + '.concurrent/queue/events.jsonl')
+            manifest = json.loads(journal.read_bytes().splitlines()[0])
+            states = queue.replay(journal, manifest)
+            key = queue.encode(['1', fixture.models[0]['name']])
+            self.assertEqual((states[key]['status'], states[key]['attempts']), ('failed', 2))
+            paths = {'raw_results_csv': fixture.output}
+            self.assertFalse(admission.saved_collection_complete(rb, paths, fixture.models, config))
+            cap_policy = dict(config['retry_authorization'], id=CAP_FOLLOWUP_ID,
+                              attempts_per_pair=1, include_exhausted=False)
+            queue.append(journal, event_for(key, states[key], cap_policy))
+            queue.append(journal, {'type': 'start', 'key': key, 'attempt': 3})
+            saved_before = fixture.output.read_bytes()
+            journal_before = journal.read_bytes()
+            with self.assertRaisesRegex(RuntimeError, 'Audit journal/checkpoint disagreement'):
+                rb.audit_saved_collection(fixture.output, fixture.models, 2, 32768)
+            self.assertFalse(admission.saved_collection_complete(rb, paths, fixture.models, config))
+            self.assertEqual(fixture.output.read_bytes(), saved_before)
+            self.assertEqual(journal.read_bytes(), journal_before)
+            checkpoint = journal.parent.parent / 'checkpoint.json'
+            checkpoint_before = checkpoint.read_bytes()
+            future = json.loads(checkpoint_before)
+            future['states'][key]['attempts'] = 4
+            checkpoint.write_text(json.dumps(future), encoding='utf-8')
+            with self.assertRaisesRegex(RuntimeError, 'Audit journal/checkpoint disagreement'):
+                admission.saved_collection_complete(rb, paths, fixture.models, config)
+            checkpoint.write_bytes(checkpoint_before)
+
+            before_calls = sum(bool(c.args and c.args[0]) for c in provider.call_args_list)
+            fixture.run_collection(**ordinary)
+            fixture.run_collection(**ordinary, retry_authorization=config['retry_authorization'])
+            self.assertEqual(sum(bool(c.args and c.args[0]) for c in provider.call_args_list), before_calls)
+            self.assertEqual(before_calls, 3)
+            self.assertTrue(journal.read_bytes().startswith(journal_before))
+            states = queue.replay(journal, manifest)
+            self.assertEqual((states[key]['status'], states[key]['attempts']), ('failed', 3))
+            self.assertTrue(states[key]['value']['remote_outcome_unknown'])
+            self.assertTrue(admission.saved_collection_complete(rb, paths, fixture.models, config))
+
     def test_direct_smoke_captures_both_xhigh_models(self):
         from radle_direct_morning import DirectMorningClient
         import radle_collection_preflight as preflight
@@ -105,7 +187,8 @@ class SharedAdmissionTests(unittest.TestCase):
         self.assertEqual(lingsante['contract_release'], 'codex/radle-morning-lingsante-computrix-repair-20261124')
         repeats_path = root / 'configs/radle_collection_gemini_repeats.json'
         repeats = admission.load_config(repeats_path)
-        self.assertIn(f'REPO_REF = "{repeats["contract_release"]}"', setup)
+        self.assertIn('REPO_REF = "codex/radle-morning-gemini-repeats-resume-20261207"', setup)
+        self.assertEqual(repeats['contract_release'], 'codex/radle-morning-gemini-repeats-20261206')
         self.assertIn(f'CONFIG_FILENAME = "{repeats_path.name}"', setup)
         arms = list(admission.repeat_arm_configs(repeats))
         models_by_arm = [arm['new_models'][0] for arm in arms]
