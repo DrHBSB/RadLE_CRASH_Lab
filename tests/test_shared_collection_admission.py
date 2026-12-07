@@ -14,8 +14,11 @@ import radle_collection_admission as admission
 class SharedAdmissionTests(unittest.TestCase):
     def test_repeat_resumes_when_a_dispatched_cap_repair_is_ahead_of_checkpoint(self):
         import radle_benchmark as rb
+        from radle_attempt_artifacts import new_identity, persist
         from radle_direct_morning import DirectMorningClient
         import radle_job_queue as queue
+        from radle_reasoning_ceiling import CeilingPolicy
+        from radle_attempt_ledger import read_ledger
         from radle_retry_policy import CAP_FOLLOWUP_ID, TIMEOUT_REPLACEMENT_ID, event_for
         from test_concurrent_collection import IntegrationTests
 
@@ -65,8 +68,17 @@ class SharedAdmissionTests(unittest.TestCase):
             self.assertFalse(admission.saved_collection_complete(rb, paths, fixture.models, config))
             cap_policy = dict(config['retry_authorization'], id=CAP_FOLLOWUP_ID,
                               attempts_per_pair=1, include_exhausted=False)
+            model = fixture.models[0]
+            catalog = {model['id']: {'supported_efforts': model['supported_reasoning_efforts']}}
+            ceiling = CeilingPolicy(read_ledger(journal, manifest), catalog=catalog, first_hit_threshold=1)
+            _, decision = ceiling.choose(model, '1', 3, 32768)
+            self.assertEqual(decision['selected_effort'], 'medium')
             queue.append(journal, event_for(key, states[key], cap_policy))
             queue.append(journal, {'type': 'start', 'key': key, 'attempt': 3})
+            identity = new_identity('1', model['name'], 3, {'synthetic_request': 3})
+            artifacts = journal.parent.parent / 'attempt_artifacts'
+            prepared = persist(artifacts, identity, 'prepared', {'reasoning_retry': decision})
+            persist(artifacts, identity, 'dispatch_entered', {'prepared': prepared})
             saved_before = fixture.output.read_bytes()
             journal_before = journal.read_bytes()
             with self.assertRaisesRegex(RuntimeError, 'Audit journal/checkpoint disagreement'):
@@ -93,6 +105,12 @@ class SharedAdmissionTests(unittest.TestCase):
             self.assertEqual((states[key]['status'], states[key]['attempts']), ('failed', 3))
             self.assertTrue(states[key]['value']['remote_outcome_unknown'])
             self.assertTrue(admission.saved_collection_complete(rb, paths, fixture.models, config))
+            # The next pass initializes reasoning from actual archived artifacts. The
+            # recovered result cites attempt 2; attempt 3 has its own prepared setting.
+            fixture.run_collection(**ordinary, retry_authorization=timeout)
+            ceiling = CeilingPolicy(read_ledger(journal, manifest), catalog=catalog, first_hit_threshold=1)
+            self.assertEqual(ceiling.decisions[('1', model['name'])], (3, decision))
+            self.assertEqual(sum(bool(c.args and c.args[0]) for c in provider.call_args_list), before_calls)
 
     def test_direct_smoke_captures_both_xhigh_models(self):
         from radle_direct_morning import DirectMorningClient
@@ -187,7 +205,7 @@ class SharedAdmissionTests(unittest.TestCase):
         self.assertEqual(lingsante['contract_release'], 'codex/radle-morning-lingsante-computrix-repair-20261124')
         repeats_path = root / 'configs/radle_collection_gemini_repeats.json'
         repeats = admission.load_config(repeats_path)
-        self.assertIn('REPO_REF = "codex/radle-morning-gemini-repeats-resume-20261207"', setup)
+        self.assertIn('REPO_REF = "codex/radle-morning-gemini-repeats-ledger-20261207"', setup)
         self.assertEqual(repeats['contract_release'], 'codex/radle-morning-gemini-repeats-20261206')
         self.assertIn(f'CONFIG_FILENAME = "{repeats_path.name}"', setup)
         arms = list(admission.repeat_arm_configs(repeats))

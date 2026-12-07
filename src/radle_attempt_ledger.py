@@ -43,12 +43,18 @@ def read_ledger(journal, manifest):
                 row = dict(source, case=case, model=model, event=kind,
                            event_attempt=event.get('attempt'), remote_execution_proven=False)
                 if kind == 'result':
+                    value = event['value']
+                    history = value.get('attempt_history') or {}
                     row.update(evidence_record(event['key'], dict(status=event['status'],
-                               attempts=event['attempt'], value=event['value']),
-                               max_output_tokens=(event['value'].get('attempt_history') or {}).get(
+                               attempts=event['attempt'], value=value),
+                               max_output_tokens=history.get(
                                    'max_output_tokens', (manifest.get('contract') or {}).get('max_output_tokens', 32768))))
-                    row['reasoning_retry'] = (event['value'].get('attempt_history') or {}).get('reasoning_retry')
-                    row['response_received_recorded'] = bool(event['value'].get('response_received'))
+                    # An interrupted attempt can retain an earlier response. Its own
+                    # reasoning decision comes from its verified prepared artifact.
+                    if (not value.get('prior_request_identity')
+                            and history.get('collection_attempt') in (None, event['attempt'])):
+                        row['reasoning_retry'] = history.get('reasoning_retry')
+                    row['response_received_recorded'] = bool(value.get('response_received'))
                 elif kind == 'start':
                     row['observation'] = 'Scheduler reserved attempt before submitting worker; HTTP delivery not established.'
                 elif kind and (kind.startswith('repair_') or kind == 'retry_pass_authorized'):
