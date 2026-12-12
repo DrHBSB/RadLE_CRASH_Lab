@@ -2,7 +2,7 @@
   "schema": 1,
   "parent_run": "gpt62_sol_pro_astra_max_openrouter_20261122",
   "run_label": "qwen4_kimi_max_openrouter_20261212",
-  "contract_release": "codex/radle-morning-qwen4-kimi-20261212",
+  "contract_release": "codex/radle-morning-qwen4-kimi-suv-20261212",
   "expected_cases": 200,
   "output_cap": 32768,
   "concurrency": 1,
@@ -158,5 +158,6 @@
   ],
   "finalize_private": false,
   "transport": "openrouter",
-  "allow_missing_reasoning": true
+  "allow_missing_reasoning": true,
+  "openrouter_secret_name": "SUV_OPENROUTER_API_KEY"
 }

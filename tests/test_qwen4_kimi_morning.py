@@ -30,7 +30,7 @@ import radle_job_queue as queue
 from radle_reasoning_ceiling import CeilingPolicy
 from radle_retry_policy import RATE_LIMIT_FOLLOWUP_ID, CONTENT_FILTER_FOLLOWUP_ID, CONTENT_FILTER_SECOND_ID
 
-RELEASE = 'codex/radle-morning-qwen4-kimi-20261212'
+RELEASE = 'codex/radle-morning-qwen4-kimi-suv-20261212'
 CONFIG = 'radle_collection_qwen4_kimi.json'
 
 
@@ -158,11 +158,36 @@ def notebook_smoke(output):
 
 
 class MorningTests(unittest.TestCase):
+    def test_actual_client_cell_uses_configured_suv_secret(self):
+        self.check_client_secret('SUV_OPENROUTER_API_KEY', True)
+
+    def test_actual_client_cell_keeps_legacy_secret_default(self):
+        self.check_client_secret('OPENROUTER_API_KEY', False)
+
+    def check_client_secret(self, expected, configured):
+        config=json.loads((ROOT/'configs'/CONFIG).read_text())
+        if not configured:
+            config.pop('openrouter_secret_name')
+        root=ROOT/'tmp/t'
+        root.mkdir(parents=True,exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=root) as folder:
+            path=Path(folder)/'config.json'
+            path.write_text(json.dumps(config))
+            userdata=SimpleNamespace(get=Mock(return_value='synthetic-test-key'))
+            source=''.join(json.loads((ROOT/'notebooks/RadLE_v1_5_Morning.ipynb').read_text())['cells'][1]['source'])
+            namespace=dict(CONFIG_PATH=path,userdata=userdata)
+            with patch('openai.OpenAI') as factory, contextlib.redirect_stdout(io.StringIO()):
+                exec(compile(source,'Morning actual client cell','exec'),namespace)
+            userdata.get.assert_called_once_with(expected)
+            self.assertEqual(factory.call_args.kwargs['api_key'],'synthetic-test-key')
+            self.assertEqual(factory.call_args.kwargs['max_retries'],0)
+
     def test_profile_and_notebook(self):
         c=admission.load_config(ROOT/'configs'/CONFIG)
         self.assertEqual(c['retry_authorization']['max_pairs'],600)
         self.assertEqual(c['expected_cases'],200)
         self.assertEqual(c['ordinary_attempts'],2)
+        self.assertEqual(c['openrouter_secret_name'],'SUV_OPENROUTER_API_KEY')
         self.assertTrue(c['automatic_repair'] and c['allow_missing_reasoning'])
         self.assertFalse(c['finalize_private'])
         self.assertEqual(len(c['new_models']),3)

@@ -8,7 +8,7 @@ Give the user a verified commit-pinned Colab using the existing four-cell Mornin
 
 ## Current State
 
-2026-12-12 IST, root/Codex: user authorized pre-Colab preparation after successful API/collector smoke. Reviewed latest Astra release 0b661e92693a15557bad4a7d64b77a09c2b43862 and its actual notebook replay fixture. Dedicated profile and two-string notebook change complete. Actual cells 3/4 rehearsal passed with preserved parent, partial resume, one durable 429 grant, two content-filter grants and zero completed-replay calls. All 59 focused tests plus 13 subtests passed; final live metadata/ZDR preflight passed with zero inference. Runtime dependencies exactly match hosted base. Next publish six scoped source files and verify exact readback/tag/Colab URL.
+2026-12-12 IST, root/Codex: user clarified Colab must use SUV_OPENROUTER_API_KEY. Set config openrouter_secret_name and let cell 2 read that name (historical configs default to OPENROUTER_API_KEY). Actual cell-2 tests verified both explicit SUV selection and legacy default without credentials or network. All 21 focused tests and 2 subtests passed, including actual notebook replay. Next publish a new immutable SUV revision atop 277c2c990973c724bf808129bc9eca596b072e85. No key value is stored or copied.
 
 ## Locked Facts
 
@@ -28,10 +28,13 @@ Give the user a verified commit-pinned Colab using the existing four-cell Mornin
 
 ## Progress
 
+- [x] (2026-12-12 IST, root/Codex) SUV correction: actual client cell verified explicit SUV selection and default compatibility; 21 focused tests and 2 subtests passed.
+- [ ] (2026-12-12 IST, root/Codex) Publish and verify new SUV revision/tag/link.
+
 - [x] (2026-12-12 IST, root/Codex) Reviewed skills, active sources, smoke evidence, latest Astra plan and hosted base.
 - [x] (2026-12-12 IST, root/Codex) Profile and actual-cell fixture passed: nine pairs, 14 mocked attempts, one 429 grant, two filter grants, unchanged parent and zero completed replay calls. All three ladders/gate stepdown checks and missing-reasoning flag protection passed.
 - [x] (2026-12-12 IST, root/Codex) 59 tests and 13 subtests passed. Metadata preflight verified all three snapshot/route/ladder/privacy contracts without inference. Notebook cells 2-4 unchanged; setup changes only two values. Runtime dependencies match public base.
-- [ ] (2026-12-12 IST, root/Codex) Publish scoped source revision/tag and verify exact hosted files, diff paths and commit-pinned Colab URL.
+- [x] (2026-12-12 IST, root/Codex) Published six-file commit and tag; exact readback, scoped diff, tag SHA and Colab HTTP 200 verified.
 
 ## Surprises & Discoveries
 
@@ -42,8 +45,10 @@ Give the user a verified commit-pinned Colab using the existing four-cell Mornin
 
 ## Decision Log
 
+- D4 (2026-12-12 IST, root/Codex): user requires the same SUV credential name in Colab. Add per-profile openrouter_secret_name and use it in client initialization; old profiles keep the default OPENROUTER_API_KEY. Publish a new SUV tag, never move the previous immutable tag.
+
 - D1 (2026-12-12 IST, root/Codex): dedicated configs/radle_collection_qwen4_kimi.json preserves Astra config; existing notebooks/RadLE_v1_5_Morning.ipynb changes only REPO_REF and CONFIG_FILENAME. New release codex/radle-morning-qwen4-kimi-20261212, run qwen4_kimi_max_openrouter_20261212. Stay in Local codex/radle-v2; no local Git mutations or worktree needed.
-- D2 (2026-12-12 IST, root/Codex): precolab plus established user preference authorizes source publication and pinned Colab handoff. Finish all checks first. Publish only scoped source/docs/tests atop latest Astra release. No model calls or sharing changes. Colab Secret remains OPENROUTER_API_KEY; local SUV_OPENROUTER_API_KEY is used only in memory for metadata verification.
+- D2 (2026-12-12 IST, root/Codex): precolab plus established user preference authorizes source publication and pinned Colab handoff. Finish all checks first. Publish only scoped source/docs/tests atop latest Astra release. No model calls or sharing changes. Colab Secret is SUV_OPENROUTER_API_KEY, matching the local credential name; only the name is configured, never its value.
 - D3 (2026-12-12 IST, root/Codex): 200 cases, three new arms, one slot, max_pairs=600. allow_missing_reasoning=true matches Astra disposition; smoke required readable reasoning, but accepted study answers missing it are flagged and protected. Retain parent rows/columns byte-semantically and validate combined audit; do not promote automatically.
 
 ## Plan Of Work
@@ -66,13 +71,19 @@ Existing production modules: radle_collection_admission, radle_benchmark, radle_
 
 ## Suggested Skills By Phase
 
-Planning: execplan, manual. Notebook authoring: colab-github-drive-workflow and jupyter-notebook, manual, preserving four cells and source/data separation. Offline verification: none, existing actual-cell fixture and contract tests directly cover requirements. Hosted Colab execution: none for this task; if later necessary, use colab-headless-mcp. Publication: same Colab�GitHub�Drive workflow, manual.
+Planning: execplan, manual. Notebook authoring: colab-github-drive-workflow and jupyter-notebook, manual, preserving four cells and source/data separation. Offline verification: none, existing actual-cell fixture and contract tests directly cover requirements. Hosted Colab execution: none for this task; if later necessary, use colab-headless-mcp. Publication: same Colabâ€“GitHubâ€“Drive workflow, manual.
 
 ## Outcomes & Retrospective
 
-Implementation and verification complete before publication. Evidence: outputs/morning_qwen4_kimi_precolab_20261212/smoke_receipt.json and live_preflight.json; regression log tmp/q4/precolab_tests.log. Synthetic notebook execution completed nine new case-model pairs with 14 mocked requests, preserved the parent and journal prefix, exercised existing automatic repair, and replayed without calls. Final gates cover all three arms. No live study parent validation, paid inference, scoring, promotion or data export occurred. Publication is source-only. No reusable skill edit needed.
+SUV correction: this profile now explicitly reads Colab Secret SUV_OPENROUTER_API_KEY. Cell 2 has one credential-name lookup change; cell 1 points to a new SUV tag. Cells 3-4, run identity, parent, requests and retry budgets stay unchanged. Actual cell-2 and notebook tests passed (21 tests, 2 subtests); no model calls were made. Previous release remains immutable.
+
+Implementation and verification complete before publication. Evidence: outputs/morning_qwen4_kimi_precolab_20261212/smoke_receipt.json and live_preflight.json; regression log tmp/q4/precolab_tests.log. Synthetic notebook execution completed nine new case-model pairs with 14 mocked requests, preserved the parent and journal prefix, exercised existing automatic repair, and replayed without calls. Final gates cover all three arms. No live study parent validation, paid inference, scoring, promotion or data export occurred. Publication is source-only. Final commit 277c2c990973c724bf808129bc9eca596b072e85 and tag are verified in release_verification.json. Hosted plan remains the frozen implementation-complete prepublication snapshot; this local completion note records delivery without changing the immutable release. No reusable skill edit needed.
 
 ## Revision Notes
+
+- v4 (2026-12-12 IST, root/Codex): reopened for explicit SUV Colab secret-name correction; new revision changes no request, run identity, parent or retry budget.
+
+- v3 (2026-12-12 IST, root/Codex): source-only publication and exact hosted/Colab verification complete. User-run study execution remains separate; no actual dataset mounted here.
 
 - v2 (2026-12-12 IST, root/Codex): all prepublication checks complete; active-notebook assertions updated while historical Astra profile tests remain intact. Source scope: dedicated config, notebook, new tests, two historical test assertion updates and this plan.
 
