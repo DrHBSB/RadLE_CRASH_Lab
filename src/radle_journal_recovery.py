@@ -89,6 +89,15 @@ def repair_grants(original, manifest, journal, depth=0):
             code = verified_embedded_error(state, key, journal)
             apply_embedded_error_reclassification(state, event, code)
             results[key] = dict(attempt=state['attempts'], status=state['status'], value=state['value'])
+        elif kind == 'archived_response_recovered':
+            from radle_job_queue import apply_archived_response_recovery
+            key = event['key']
+            prior = results.get(key)
+            if not prior:
+                raise ValueError('Recovery refused: missing original archived response')
+            state = dict(status=prior['status'], attempts=prior['attempt'], value=prior['value'])
+            apply_archived_response_recovery(state, event, journal)
+            results[key] = dict(attempt=state['attempts'], status=state['status'], value=state['value'])
         elif kind in {'repair_authorized', 'repair_round2_authorized', 'repair_round3_authorized', 'repair_round4_authorized'}:
             key, attempt = event['key'], event['attempt']
             prior = results.get(key)
@@ -184,6 +193,16 @@ def recover(queue, journal, manifest, output_csv, checkpoint_path, *, validate_o
             old = dict(status=prior['status'], attempts=prior['attempt'], value=prior.get('value', {}))
             code = queue.verified_embedded_error(old, key, journal)
             queue.apply_embedded_error_reclassification(old, event, code)
+            latest[key] = dict(attempt=old['attempts'], status=old['status'], value=old['value'],
+                               reclassified_from=prior['status'])
+            continue
+        if kind == 'archived_response_recovered':
+            key = event['key']
+            prior = latest.get(key)
+            if not prior or event['attempt'] > states[key]['attempts']:
+                raise ValueError('Recovery refused: missing original archived response')
+            old = dict(status=prior['status'], attempts=prior['attempt'], value=prior['value'])
+            queue.apply_archived_response_recovery(old, event, journal)
             latest[key] = dict(attempt=old['attempts'], status=old['status'], value=old['value'],
                                reclassified_from=prior['status'])
             continue
