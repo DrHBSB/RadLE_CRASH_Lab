@@ -1,0 +1,162 @@
+{
+  "schema": 1,
+  "parent_run": "gpt62_sol_pro_astra_max_openrouter_20261122",
+  "run_label": "qwen4_kimi_max_openrouter_20261212",
+  "contract_release": "codex/radle-morning-qwen4-kimi-20261212",
+  "expected_cases": 200,
+  "output_cap": 32768,
+  "concurrency": 1,
+  "ordinary_attempts": 2,
+  "automatic_repair": true,
+  "openrouter_rate_limit_repair_attempts": 2,
+  "retry_authorization": {
+    "id": "radle-qwen4-kimi-max-20261212",
+    "max_pairs": 600,
+    "attempts_per_pair": 2,
+    "spacing_seconds": 60,
+    "include_uncertain": false,
+    "include_quota": false,
+    "include_exhausted": true
+  },
+  "capabilities": {
+    "qwen/qwen4-max": {
+      "canonical_id": "qwen/qwen4-max-20261115",
+      "reasoning_efforts": [
+        "xhigh",
+        "high",
+        "low"
+      ]
+    },
+    "qwen/qwen4-35b-a3b": {
+      "canonical_id": "qwen/qwen4-35b-a3b-20261203",
+      "reasoning_efforts": [
+        "xhigh",
+        "high",
+        "low"
+      ]
+    },
+    "moonshotai/kimi-k3.1-pro": {
+      "canonical_id": "moonshotai/kimi-k3.1-pro-20261023",
+      "reasoning_efforts": [
+        "max",
+        "high",
+        "low"
+      ]
+    }
+  },
+  "new_models": [
+    {
+      "name": "qwen4_max_xhigh",
+      "id": "qwen/qwen4-max",
+      "provider": "openrouter",
+      "max_transport_attempts": 1,
+      "omit_sampling": true,
+      "require_readable_reasoning": true,
+      "supported_reasoning_efforts": [
+        "xhigh",
+        "high",
+        "low"
+      ],
+      "output_token_parameter": "max_tokens",
+      "expected_provider": "Alibaba",
+      "expected_returned_model_ids": [
+        "qwen/qwen4-max",
+        "qwen/qwen4-max-20261115"
+      ],
+      "provider_routing": {
+        "only": [
+          "alibaba/us-east-1"
+        ],
+        "allow_fallbacks": false,
+        "require_parameters": true,
+        "data_collection": "deny"
+      },
+      "extra": {
+        "reasoning": {
+          "effort": "xhigh",
+          "exclude": false
+        },
+        "response_format": {
+          "type": "json_object"
+        }
+      }
+    },
+    {
+      "name": "qwen4_35b_a3b_xhigh",
+      "id": "qwen/qwen4-35b-a3b",
+      "provider": "openrouter",
+      "max_transport_attempts": 1,
+      "omit_sampling": true,
+      "require_readable_reasoning": true,
+      "supported_reasoning_efforts": [
+        "xhigh",
+        "high",
+        "low"
+      ],
+      "output_token_parameter": "max_tokens",
+      "expected_provider": "Modal",
+      "expected_returned_model_ids": [
+        "qwen/qwen4-35b-a3b",
+        "qwen/qwen4-35b-a3b-20261203"
+      ],
+      "provider_routing": {
+        "only": [
+          "modal/fp8"
+        ],
+        "allow_fallbacks": false,
+        "require_parameters": true,
+        "data_collection": "deny",
+        "zdr": true
+      },
+      "extra": {
+        "reasoning": {
+          "effort": "xhigh",
+          "exclude": false
+        },
+        "response_format": {
+          "type": "json_object"
+        }
+      }
+    },
+    {
+      "name": "kimi_k3_1_pro_max",
+      "id": "moonshotai/kimi-k3.1-pro",
+      "provider": "openrouter",
+      "max_transport_attempts": 1,
+      "omit_sampling": true,
+      "require_readable_reasoning": true,
+      "supported_reasoning_efforts": [
+        "max",
+        "high",
+        "low"
+      ],
+      "output_token_parameter": "max_tokens",
+      "expected_provider": "DeepInfra",
+      "expected_returned_model_ids": [
+        "moonshotai/kimi-k3.1-pro",
+        "moonshotai/kimi-k3.1-pro-20261023"
+      ],
+      "provider_routing": {
+        "only": [
+          "deepinfra/bf16"
+        ],
+        "allow_fallbacks": false,
+        "require_parameters": true,
+        "data_collection": "deny",
+        "zdr": true
+      },
+      "extra": {
+        "reasoning": {
+          "effort": "max",
+          "exclude": false
+        },
+        "response_format": {
+          "type": "json_object"
+        }
+      }
+    }
+  ],
+  "finalize_private": false,
+  "transport": "openrouter",
+  "allow_missing_reasoning": true
+}

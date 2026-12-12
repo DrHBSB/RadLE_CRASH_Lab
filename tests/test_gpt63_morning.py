@@ -202,8 +202,10 @@ class Gpt63Tests(unittest.TestCase):
         notebook = json.loads((ROOT/'notebooks/RadLE_v1_5_Morning.ipynb').read_bytes())
         self.assertEqual(len(notebook['cells']), 4)
         setup = ''.join(notebook['cells'][0]['source'])
-        self.assertIn('REPO_REF = "'+RELEASE+'"', setup)
-        self.assertIn('CONFIG_FILENAME = "radle_collection.json"', setup)
+        # The historical Astra profile remains tested above; Morning's active
+        # setup may advance to a newer admitted cohort without changing cells 2-4.
+        self.assertIn('REPO_REF = "codex/radle-morning-qwen4-kimi-20261212"', setup)
+        self.assertIn('CONFIG_FILENAME = "radle_collection_qwen4_kimi.json"', setup)
         for cell in notebook['cells']:
             self.assertEqual(cell['cell_type'], 'code')
             self.assertFalse(cell['outputs'])
