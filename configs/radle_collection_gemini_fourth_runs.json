@@ -1,0 +1,114 @@
+{
+  "schema": 1,
+  "parent_run": "gemini_repeats_20261206_gemini_4_neon_direct_repeat_2",
+  "run_label": "gemini_fourth_20261212",
+  "contract_release": "codex/radle-morning-gemini-fourth-20261212",
+  "expected_cases": 200,
+  "output_cap": 32768,
+  "concurrency": 2,
+  "ordinary_attempts": 2,
+  "automatic_repair": true,
+  "retry_authorization": {
+    "id": "gemini_fourth_20261212",
+    "max_pairs": 200,
+    "attempts_per_pair": 2,
+    "spacing_seconds": 60,
+    "include_uncertain": false,
+    "include_quota": false,
+    "include_exhausted": true
+  },
+  "new_models": [
+    {
+      "name": "gemini_4_argon_direct_run_4",
+      "id": "google/gemini-4-argon",
+      "provider": "openrouter",
+      "max_transport_attempts": 1,
+      "omit_sampling": true,
+      "require_readable_reasoning": true,
+      "supported_reasoning_efforts": [
+        "high",
+        "medium",
+        "low"
+      ],
+      "output_token_parameter": "max_tokens",
+      "expected_provider": "Google AI Studio",
+      "expected_returned_model_ids": [
+        "gemini-4-argon",
+        "models/gemini-4-argon"
+      ],
+      "extra": {
+        "reasoning": {
+          "effort": "high",
+          "exclude": false
+        },
+        "response_format": {
+          "type": "json_object"
+        }
+      }
+    },
+    {
+      "name": "gemini_4_carbon_direct_run_4",
+      "id": "google/gemini-4-carbon",
+      "provider": "openrouter",
+      "max_transport_attempts": 1,
+      "omit_sampling": true,
+      "require_readable_reasoning": true,
+      "supported_reasoning_efforts": [
+        "high",
+        "medium",
+        "low"
+      ],
+      "output_token_parameter": "max_tokens",
+      "expected_provider": "Google AI Studio",
+      "expected_returned_model_ids": [
+        "gemini-4-carbon",
+        "models/gemini-4-carbon"
+      ],
+      "extra": {
+        "reasoning": {
+          "effort": "high",
+          "exclude": false
+        },
+        "response_format": {
+          "type": "json_object"
+        }
+      }
+    },
+    {
+      "name": "gemini_4_neon_direct_run_4",
+      "id": "google/gemini-4-neon",
+      "provider": "openrouter",
+      "max_transport_attempts": 1,
+      "omit_sampling": true,
+      "require_readable_reasoning": true,
+      "supported_reasoning_efforts": [
+        "xhigh",
+        "high",
+        "medium",
+        "low"
+      ],
+      "output_token_parameter": "max_tokens",
+      "expected_provider": "Google AI Studio",
+      "expected_returned_model_ids": [
+        "gemini-4-neon",
+        "models/gemini-4-neon"
+      ],
+      "extra": {
+        "reasoning": {
+          "effort": "xhigh",
+          "exclude": false
+        },
+        "response_format": {
+          "type": "json_object"
+        }
+      }
+    }
+  ],
+  "finalize_private": false,
+  "transport": "gemini_direct",
+  "allow_missing_reasoning": true,
+  "study_excluded_arms": [
+    "gemini_4_argon"
+  ],
+  "sequential": true
+}

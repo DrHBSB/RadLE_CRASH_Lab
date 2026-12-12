@@ -41,12 +41,12 @@ def repeat_arm_configs(config):
         raise ValueError('Repeat collection requires the direct Gemini collection mode')
     parent = config['parent_run']
     for model in config['new_models']:
-        count = model['repeats']
+        count = model.get('repeats', 1)
         if type(count) is not int or count < 1:
             raise ValueError('Repeat counts must be positive integers')
         for number in range(1, count + 1):
             arm = copy.deepcopy(config)
-            name = f"{model['name']}_repeat_{number}"
+            name = f"{model['name']}_repeat_{number}" if 'repeats' in model else model['name']
             arm_model = {key: value for key, value in copy.deepcopy(model).items() if key != 'repeats'}
             arm_model['name'] = name
             arm.update(parent_run=parent, run_label=f"{config['run_label']}_{name}", new_models=[arm_model],
