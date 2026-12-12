@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "parent_run": "gpt62_sol_pro_astra_max_openrouter_20261122",
-  "run_label": "gpt63_astra_max_openrouter_20261212",
-  "contract_release": "codex/radle-morning-gpt63-astra-20261212",
+  "run_label": "gpt63_astra_max_openrouter_20261212_detailed",
+  "contract_release": "codex/radle-morning-gpt63-astra-20261212-detailed",
   "expected_cases": 200,
   "output_cap": 32768,
   "concurrency": 1,
@@ -10,7 +10,7 @@
   "automatic_repair": true,
   "openrouter_rate_limit_repair_attempts": 2,
   "retry_authorization": {
-    "id": "radle-gpt63-astra-max-20261212",
+    "id": "radle-gpt63-astra-max-20261212-detailed",
     "max_pairs": 200,
     "attempts_per_pair": 2,
     "spacing_seconds": 60,
@@ -63,7 +63,7 @@
       "extra": {
         "reasoning": {
           "effort": "max",
-          "summary": "auto"
+          "summary": "detailed"
         },
         "text": {
           "format": {

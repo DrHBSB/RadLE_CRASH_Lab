@@ -14,14 +14,14 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 import radle_collection_admission as admission
 
-RELEASE = 'codex/radle-morning-gpt63-astra-20261212'
+RELEASE = 'codex/radle-morning-gpt63-astra-20261212-detailed'
 MODEL_ID = 'openai/gpt-6.3-astra'
 
 
 def fixture():
     model = dict(name='gpt_6_3_astra_max', id=MODEL_ID, api_surface='responses', stream=True,
                  output_token_parameter='max_tokens', expected_provider='OpenAI',
-                 extra={'reasoning': {'effort': 'max', 'summary': 'auto'},
+                 extra={'reasoning': {'effort': 'max', 'summary': 'detailed'},
                         'text': {'format': {'type': 'json_object'}}},
                  provider_routing={'only': ['openai'], 'allow_fallbacks': False,
                                    'require_parameters': True, 'data_collection': 'deny', 'zdr': True})
@@ -92,7 +92,7 @@ def notebook_smoke(output):
         payload=json.loads(request.content)
         part=next(p for p in payload['input'][0]['content'] if p['type']=='input_image')
         case=image_cases[part['image_url'].split(',',1)[1]]
-        assert payload['model']==MODEL_ID and payload['reasoning']=={'effort':'max','summary':'auto'}
+        assert payload['model']==MODEL_ID and payload['reasoning']=={'effort':'max','summary':'detailed'}
         assert payload['max_output_tokens']==32768 and payload['stream'] is True and payload['store'] is False
         assert payload['provider']==config['new_models'][0]['provider_routing']
         assert 'temperature' not in payload and payload['input'][0]['content'][0]['text']==rb.PROMPT
@@ -185,7 +185,7 @@ class Gpt63Tests(unittest.TestCase):
     def test_repurposed_config_and_four_cell_runner(self):
         config = admission.load_config(ROOT/'configs/radle_collection.json')
         self.assertEqual(config['parent_run'], 'gpt62_sol_pro_astra_max_openrouter_20261122')
-        self.assertEqual(config['run_label'], 'gpt63_astra_max_openrouter_20261212')
+        self.assertEqual(config['run_label'], 'gpt63_astra_max_openrouter_20261212_detailed')
         self.assertEqual(config['retry_authorization']['max_pairs'], 200)
         self.assertEqual(config['ordinary_attempts'], 2)
         self.assertEqual(config['output_cap'], 32768)

@@ -205,7 +205,7 @@ class SharedAdmissionTests(unittest.TestCase):
         self.assertEqual(lingsante['contract_release'], 'codex/radle-morning-lingsante-computrix-repair-20261124')
         repeats_path = root / 'configs/radle_collection_gemini_repeats.json'
         repeats = admission.load_config(repeats_path)
-        self.assertIn('REPO_REF = "codex/radle-morning-gpt63-astra-20261212"', setup)
+        self.assertIn('REPO_REF = "codex/radle-morning-gpt63-astra-20261212-detailed"', setup)
         self.assertEqual(repeats['contract_release'], 'codex/radle-morning-gemini-repeats-20261206')
         self.assertIn('CONFIG_FILENAME = "radle_collection.json"', setup)
         arms = list(admission.repeat_arm_configs(repeats))
@@ -226,7 +226,7 @@ class SharedAdmissionTests(unittest.TestCase):
         self.assertNotIn('gpt62_private_final', setup)
         self.assertNotIn('GITHUB_TOKEN', setup)
         config = admission.load_config(root / 'configs/radle_collection.json')
-        self.assertEqual(config['contract_release'], 'codex/radle-morning-gpt63-astra-20261212')
+        self.assertEqual(config['contract_release'], 'codex/radle-morning-gpt63-astra-20261212-detailed')
         self.assertFalse(config['finalize_private'])
         self.assertIn('rate_limit_repair_passes(RETRY_AUTHORIZATION, CONFIG.get("openrouter_rate_limit_repair_attempts", 1))', code)
         self.assertIn('for repair_id in (CONTENT_FILTER_FOLLOWUP_ID, CONTENT_FILTER_SECOND_ID)', code)
@@ -244,7 +244,7 @@ class SharedAdmissionTests(unittest.TestCase):
             params = rb.build_api_params(model, [{'type': 'text', 'text': 'fixture'}], config['output_cap'], .01)
             self.assertEqual(params['max_output_tokens'], 32768)
             self.assertNotIn('temperature', params)
-            self.assertEqual(params['reasoning'], {'effort': 'max', 'summary': 'auto'})
+            self.assertEqual(params['reasoning'], {'effort': 'max', 'summary': 'detailed'})
             self.assertTrue(params['stream'])
             self.assertFalse(params['store'])
             self.assertEqual(params['extra_body']['provider'], {
