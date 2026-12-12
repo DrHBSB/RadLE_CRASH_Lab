@@ -1,8 +1,8 @@
 {
   "schema": 1,
-  "parent_run": "gemini_hydrogen_neon_xhigh_direct_20261120",
-  "run_label": "gpt62_sol_pro_astra_max_openrouter_20261122",
-  "contract_release": "codex/radle-morning-gpt62-max-20261122",
+  "parent_run": "gpt62_sol_pro_astra_max_openrouter_20261122",
+  "run_label": "gpt63_astra_max_openrouter_20261212",
+  "contract_release": "codex/radle-morning-gpt63-astra-20261212",
   "expected_cases": 200,
   "output_cap": 32768,
   "concurrency": 1,
@@ -10,8 +10,8 @@
   "automatic_repair": true,
   "openrouter_rate_limit_repair_attempts": 2,
   "retry_authorization": {
-    "id": "radle-gpt62-max-20261122",
-    "max_pairs": 400,
+    "id": "radle-gpt63-astra-max-20261212",
+    "max_pairs": 200,
     "attempts_per_pair": 2,
     "spacing_seconds": 60,
     "include_uncertain": false,
@@ -19,18 +19,8 @@
     "include_exhausted": true
   },
   "capabilities": {
-    "openai/gpt-6.2-sol-pro": {
-      "canonical_id": "openai/gpt-6.2-sol-pro-20261117",
-      "reasoning_efforts": [
-        "max",
-        "xhigh",
-        "high",
-        "medium",
-        "low"
-      ]
-    },
-    "openai/gpt-6.2-astra": {
-      "canonical_id": "openai/gpt-6.2-astra-20261117",
+    "openai/gpt-6.3-astra": {
+      "canonical_id": "openai/gpt-6.3-astra-20261211",
       "reasoning_efforts": [
         "max",
         "xhigh",
@@ -42,8 +32,8 @@
   },
   "new_models": [
     {
-      "name": "gpt_6_2_sol_pro_max",
-      "id": "openai/gpt-6.2-sol-pro",
+      "name": "gpt_6_3_astra_max",
+      "id": "openai/gpt-6.3-astra",
       "provider": "openrouter",
       "max_transport_attempts": 1,
       "omit_sampling": true,
@@ -55,15 +45,15 @@
         "medium",
         "low"
       ],
-      "output_token_parameter": "max_completion_tokens",
-      "expected_provider": "Azure",
+      "output_token_parameter": "max_tokens",
+      "expected_provider": "OpenAI",
       "expected_returned_model_ids": [
-        "openai/gpt-6.2-sol-pro",
-        "openai/gpt-6.2-sol-pro-20261117"
+        "openai/gpt-6.3-astra",
+        "openai/gpt-6.3-astra-20261211"
       ],
       "provider_routing": {
         "only": [
-          "azure"
+          "openai"
         ],
         "allow_fallbacks": false,
         "require_parameters": true,
@@ -73,55 +63,20 @@
       "extra": {
         "reasoning": {
           "effort": "max",
-          "exclude": false
+          "summary": "auto"
         },
-        "response_format": {
-          "type": "json_object"
+        "text": {
+          "format": {
+            "type": "json_object"
+          }
         }
-      }
-    },
-    {
-      "name": "gpt_6_2_astra_max",
-      "id": "openai/gpt-6.2-astra",
-      "provider": "openrouter",
-      "max_transport_attempts": 1,
-      "omit_sampling": true,
-      "require_readable_reasoning": true,
-      "supported_reasoning_efforts": [
-        "max",
-        "xhigh",
-        "high",
-        "medium",
-        "low"
-      ],
-      "output_token_parameter": "max_completion_tokens",
-      "expected_provider": "Azure",
-      "expected_returned_model_ids": [
-        "openai/gpt-6.2-astra",
-        "openai/gpt-6.2-astra-20261117"
-      ],
-      "provider_routing": {
-        "only": [
-          "azure"
-        ],
-        "allow_fallbacks": false,
-        "require_parameters": true,
-        "data_collection": "deny",
-        "zdr": true
       },
-      "extra": {
-        "reasoning": {
-          "effort": "max",
-          "exclude": false
-        },
-        "response_format": {
-          "type": "json_object"
-        }
-      }
+      "api_surface": "responses",
+      "stream": true,
+      "max_output_tokens": 32768
     }
   ],
-  "finalize_private": true,
-  "required_parent_backup": "results_BACKUP_0056.csv",
+  "finalize_private": false,
   "transport": "openrouter",
   "allow_missing_reasoning": true
 }

@@ -205,9 +205,9 @@ class SharedAdmissionTests(unittest.TestCase):
         self.assertEqual(lingsante['contract_release'], 'codex/radle-morning-lingsante-computrix-repair-20261124')
         repeats_path = root / 'configs/radle_collection_gemini_repeats.json'
         repeats = admission.load_config(repeats_path)
-        self.assertIn('REPO_REF = "codex/radle-morning-gemini-fourth-20261212"', setup)
+        self.assertIn('REPO_REF = "codex/radle-morning-gpt63-astra-20261212"', setup)
         self.assertEqual(repeats['contract_release'], 'codex/radle-morning-gemini-repeats-20261206')
-        self.assertIn('CONFIG_FILENAME = "radle_collection_gemini_fourth_runs.json"', setup)
+        self.assertIn('CONFIG_FILENAME = "radle_collection.json"', setup)
         arms = list(admission.repeat_arm_configs(repeats))
         models_by_arm = [arm['new_models'][0] for arm in arms]
         self.assertEqual([model['id'] for model in models_by_arm],
@@ -226,27 +226,29 @@ class SharedAdmissionTests(unittest.TestCase):
         self.assertNotIn('gpt62_private_final', setup)
         self.assertNotIn('GITHUB_TOKEN', setup)
         config = admission.load_config(root / 'configs/radle_collection.json')
-        self.assertEqual(config['contract_release'], 'codex/radle-morning-gpt62-max-20261122')
-        self.assertTrue(config['finalize_private'])
+        self.assertEqual(config['contract_release'], 'codex/radle-morning-gpt63-astra-20261212')
+        self.assertFalse(config['finalize_private'])
         self.assertIn('rate_limit_repair_passes(RETRY_AUTHORIZATION, CONFIG.get("openrouter_rate_limit_repair_attempts", 1))', code)
         self.assertIn('for repair_id in (CONTENT_FILTER_FOLLOWUP_ID, CONTENT_FILTER_SECOND_ID)', code)
-        self.assertEqual(config['parent_run'], 'gemini_hydrogen_neon_xhigh_direct_20261120')
-        self.assertEqual(config['required_parent_backup'], 'results_BACKUP_0056.csv')
+        self.assertEqual(config['parent_run'], 'gpt62_sol_pro_astra_max_openrouter_20261122')
+        self.assertNotIn('required_parent_backup', config)
         self.assertTrue(config['automatic_repair'])
         self.assertEqual(config['openrouter_rate_limit_repair_attempts'], 2)
         self.assertTrue(config['allow_missing_reasoning'])
         self.assertEqual(config['transport'], 'openrouter')
         parent = [{'name': 'gemini_4_neon_xhigh_direct', 'id': 'google/gemini-4-neon'}]
         models = admission.added_models(admission.with_parent_models(config, parent), parent)
-        self.assertEqual({m['id'] for m in models}, {'openai/gpt-6.2-sol-pro', 'openai/gpt-6.2-astra'})
-        self.assertEqual(config['expected_cases'] * len(models), 400)
+        self.assertEqual({m['id'] for m in models}, {'openai/gpt-6.3-astra'})
+        self.assertEqual(config['expected_cases'] * len(models), 200)
         for model in models:
             params = rb.build_api_params(model, [{'type': 'text', 'text': 'fixture'}], config['output_cap'], .01)
-            self.assertEqual(params['max_completion_tokens'], 32768)
+            self.assertEqual(params['max_output_tokens'], 32768)
             self.assertNotIn('temperature', params)
-            self.assertEqual(params['extra_body']['reasoning'], {'effort': 'max', 'exclude': False})
+            self.assertEqual(params['reasoning'], {'effort': 'max', 'summary': 'auto'})
+            self.assertTrue(params['stream'])
+            self.assertFalse(params['store'])
             self.assertEqual(params['extra_body']['provider'], {
-                'only': ['azure'], 'allow_fallbacks': False, 'require_parameters': True,
+                'only': ['openai'], 'allow_fallbacks': False, 'require_parameters': True,
                 'data_collection': 'deny', 'zdr': True})
             self.assertTrue(model['require_readable_reasoning'])
 

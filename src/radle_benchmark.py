@@ -1806,7 +1806,9 @@ def enrich_openrouter_provider(data, api_client):
     query = urllib.parse.urlencode({"id": data["id"]})
     request = urllib.request.Request("https://openrouter.ai/api/v1/generation?" + query,
         headers={"Authorization": "Bearer " + api_client.api_key, "Accept": "application/json"})
-    for attempt, delay in enumerate((0, 1, 2, 4), start=1):
+    # Completed Responses generations can take more than seven seconds to index.
+    # Extend only read-only metadata polling; never repeat the model request.
+    for attempt, delay in enumerate((0, 1, 2, 4, 8, 15), start=1):
         if delay:
             time.sleep(delay)
         try:

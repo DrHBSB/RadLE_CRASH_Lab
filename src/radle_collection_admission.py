@@ -124,7 +124,11 @@ def preflight(config, models, key, request=request_json):
         if selected.get('supported_reasoning_efforts', profile['supported_efforts']) != profile['supported_efforts']:
             raise RuntimeError(f'{model_id}: recorded reasoning ladder differs from live metadata')
         reasoning = selected.get('extra', {}).get('reasoning', {})
-        if (reasoning.get('exclude') is not False
+        readable = (reasoning.get('exclude') is not True
+                    and reasoning.get('summary') in {'auto', 'detailed', 'concise'}
+                    if selected.get('api_surface') == 'responses'
+                    else reasoning.get('exclude') is False)
+        if (not readable
                 or (profile['controllable'] and reasoning.get('effort') != profile['initial_effort'])
                 or (not profile['controllable'] and reasoning.get('enabled') is not True)):
             raise RuntimeError(f'{model_id}: highest enabled readable reasoning is required')
