@@ -8,9 +8,11 @@ Give the user a verified commit-pinned Colab using the existing four-cell Mornin
 
 ## Current State
 
-2026-12-12 IST, root/Codex: user clarified Colab must use SUV_OPENROUTER_API_KEY. Set config openrouter_secret_name and let cell 2 read that name (historical configs default to OPENROUTER_API_KEY). Actual cell-2 tests verified both explicit SUV selection and legacy default without credentials or network. All 21 focused tests and 2 subtests passed, including actual notebook replay. Next publish a new immutable SUV revision atop 277c2c990973c724bf808129bc9eca596b072e85. No key value is stored or copied.
+2026-12-12 IST, root/Codex: two-slot candidate fully verified. Actual notebook resumed a one-slot admitted journal with measured overlap=2, unchanged frozen contract/parent/journal and zero completed replay calls. All 56 focused tests and 13 subtests passed. Only profile concurrency changes; frozen release/run/parent/models/budgets stay identical. Next publish seven scoped files atop 0a8bb3c4c314615f319024ab0b31f286f806441d and verify the new two-slot tag/link.
 
 ## Locked Facts
+
+- Current Qwen/Kimi concurrency is 2. Frozen collection contract_release remains codex/radle-morning-qwen4-kimi-suv-20261212. New runtime tag is codex/radle-morning-qwen4-kimi-2slots-20261212. Slot count is outside experiment and journal identity.
 
 - Public base: 0b661e92693a15557bad4a7d64b77a09c2b43862, tree 9a5b76df120de519a4b6a741b070e17894391b44.
 - Smoke receipt tmp/q4/final_receipt.json has nine verified completions, three/model, plus one tool-interrupted Kimi dispatch held without retry. No new paid smoke needed.
@@ -28,8 +30,11 @@ Give the user a verified commit-pinned Colab using the existing four-cell Mornin
 
 ## Progress
 
+- [x] (2026-12-12 IST, root/Codex) Verified actual one-to-two-slot resume, measured parallel overlap=2, unchanged frozen contract/parent/journal, saved-response protection, repair grants and zero completed replay calls. 56 tests and 13 subtests passed.
+- [ ] (2026-12-12 IST, root/Codex) Publish/read back new two-slot runtime and hand off graceful stop/resume instructions.
+
 - [x] (2026-12-12 IST, root/Codex) SUV correction: actual client cell verified explicit SUV selection and default compatibility; 21 focused tests and 2 subtests passed.
-- [ ] (2026-12-12 IST, root/Codex) Publish and verify new SUV revision/tag/link.
+- [x] (2026-12-12 IST, root/Codex) Published SUV revision 0a8bb3c4c314615f319024ab0b31f286f806441d; exact readback, immutable tag and Colab HTTP 200 verified.
 
 - [x] (2026-12-12 IST, root/Codex) Reviewed skills, active sources, smoke evidence, latest Astra plan and hosted base.
 - [x] (2026-12-12 IST, root/Codex) Profile and actual-cell fixture passed: nine pairs, 14 mocked attempts, one 429 grant, two filter grants, unchanged parent and zero completed replay calls. All three ladders/gate stepdown checks and missing-reasoning flag protection passed.
@@ -44,6 +49,8 @@ Give the user a verified commit-pinned Colab using the existing four-cell Mornin
 - (2026-12-12 IST, root/Codex) Windows sandbox TEMP can exceed artifact filename limits. Synthetic fixtures use short workspace-contained or extended-length paths.
 
 ## Decision Log
+
+- D5 (2026-12-12 IST, root/Codex): user explicitly requested more concurrency; choose 2 total slots. Concurrency is scheduling, excluded from journal and experiment identity. Keep contract_release=codex/radle-morning-qwen4-kimi-suv-20261212 even as notebook REPO_REF advances to codex/radle-morning-qwen4-kimi-2slots-20261212. No migration, new run, reset, paid test or budget increase. Admission may accept OpenRouter slots 1..2; existing direct-provider bounds stay unchanged. Test real parallel overlap and 1-slot-to-3-slot resume. User must gracefully stop old cell and let active request save before running new code; never run two writers against one queue.
 
 - D4 (2026-12-12 IST, root/Codex): user requires the same SUV credential name in Colab. Add per-profile openrouter_secret_name and use it in client initialization; old profiles keep the default OPENROUTER_API_KEY. Publish a new SUV tag, never move the previous immutable tag.
 
@@ -75,11 +82,17 @@ Planning: execplan, manual. Notebook authoring: colab-github-drive-workflow and 
 
 ## Outcomes & Retrospective
 
+Two-slot revision: actual notebook rehearsal passed one-slot admission then two-slot resume with maximum parallel overlap=2. Frozen collection contract, parent bytes, run identity and retry grants remain unchanged; completed replay sent zero calls. Evidence: outputs/morning_qwen4_kimi_two_slots_20261212/smoke_receipt.json. User must stop the old collection once, allow its in-flight response and backup to save, then use the new pinned runtime to resume the same queue. Do not reset journals or create a new run.
+
 SUV correction: this profile now explicitly reads Colab Secret SUV_OPENROUTER_API_KEY. Cell 2 has one credential-name lookup change; cell 1 points to a new SUV tag. Cells 3-4, run identity, parent, requests and retry budgets stay unchanged. Actual cell-2 and notebook tests passed (21 tests, 2 subtests); no model calls were made. Previous release remains immutable.
 
 Implementation and verification complete before publication. Evidence: outputs/morning_qwen4_kimi_precolab_20261212/smoke_receipt.json and live_preflight.json; regression log tmp/q4/precolab_tests.log. Synthetic notebook execution completed nine new case-model pairs with 14 mocked requests, preserved the parent and journal prefix, exercised existing automatic repair, and replayed without calls. Final gates cover all three arms. No live study parent validation, paid inference, scoring, promotion or data export occurred. Publication is source-only. Final commit 277c2c990973c724bf808129bc9eca596b072e85 and tag are verified in release_verification.json. Hosted plan remains the frozen implementation-complete prepublication snapshot; this local completion note records delivery without changing the immutable release. No reusable skill edit needed.
 
 ## Revision Notes
+
+- v6 (2026-12-12 IST, root/Codex): user changed choice to two slots before publication; superseded unshipped three-slot candidate and rerun relevant checks.
+
+- v5 (2026-12-12 IST, root/Codex): reopened for user-requested concurrency adjustment of an already admitted study run; retain immutable identity and retry budgets.
 
 - v4 (2026-12-12 IST, root/Codex): reopened for explicit SUV Colab secret-name correction; new revision changes no request, run identity, parent or retry budget.
 

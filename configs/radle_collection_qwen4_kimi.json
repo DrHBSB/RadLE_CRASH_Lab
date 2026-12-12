@@ -5,7 +5,7 @@
   "contract_release": "codex/radle-morning-qwen4-kimi-suv-20261212",
   "expected_cases": 200,
   "output_cap": 32768,
-  "concurrency": 1,
+  "concurrency": 2,
   "ordinary_attempts": 2,
   "automatic_repair": true,
   "openrouter_rate_limit_repair_attempts": 2,

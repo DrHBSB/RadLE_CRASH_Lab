@@ -205,7 +205,7 @@ class SharedAdmissionTests(unittest.TestCase):
         self.assertEqual(lingsante['contract_release'], 'codex/radle-morning-lingsante-computrix-repair-20261124')
         repeats_path = root / 'configs/radle_collection_gemini_repeats.json'
         repeats = admission.load_config(repeats_path)
-        self.assertIn('REPO_REF = "codex/radle-morning-qwen4-kimi-suv-20261212"', setup)
+        self.assertIn('REPO_REF = "codex/radle-morning-qwen4-kimi-2slots-20261212"', setup)
         self.assertEqual(repeats['contract_release'], 'codex/radle-morning-gemini-repeats-20261206')
         self.assertIn('CONFIG_FILENAME = "radle_collection_qwen4_kimi.json"', setup)
         arms = list(admission.repeat_arm_configs(repeats))

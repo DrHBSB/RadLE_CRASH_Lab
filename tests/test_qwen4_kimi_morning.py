@@ -30,7 +30,7 @@ import radle_job_queue as queue
 from radle_reasoning_ceiling import CeilingPolicy
 from radle_retry_policy import RATE_LIMIT_FOLLOWUP_ID, CONTENT_FILTER_FOLLOWUP_ID, CONTENT_FILTER_SECOND_ID
 
-RELEASE = 'codex/radle-morning-qwen4-kimi-suv-20261212'
+RELEASE = 'codex/radle-morning-qwen4-kimi-2slots-20261212'
 CONFIG = 'radle_collection_qwen4_kimi.json'
 
 
@@ -50,6 +50,7 @@ def notebook_smoke(output):
     config = admission.load_config(ROOT / 'configs' / CONFIG)
     config['expected_cases'] = 3
     config['retry_authorization']['max_pairs'] = 9
+    config['concurrency'] = 1  # Reproduce the already admitted one-slot run.
     config_path = dataset / 'fixture_config.json'
     config_path.write_text(json.dumps(config))
     models = config['new_models']
@@ -74,7 +75,10 @@ def notebook_smoke(output):
     funds = {'status':'available','key_limit_remaining':100,'account_remaining':100}
     summary = 'The synthetic image has the circular boundary expected for this test.'
     rate_pair, filter_pair = ('2', models[0]['id']), ('2', models[2]['id'])
-    def transport(request):
+    parallel = dict(active=0, maximum=0, resumed_starts=0)
+    parallel_lock = threading.Lock()
+    first_two = threading.Barrier(2)
+    def respond(request):
         assert request.url.path == '/api/v1/chat/completions'
         payload = json.loads(request.content)
         model = next(m for m in models if m['id'] == payload['model'])
@@ -100,6 +104,22 @@ def notebook_smoke(output):
         if stage[0] == 'partial':
             stop.set()
         return httpx.Response(200, json=body)
+    def transport(request):
+        with parallel_lock:
+            parallel['active'] += 1
+            parallel['maximum'] = max(parallel['maximum'], parallel['active'])
+            if stage[0] == 'notebook':
+                parallel['resumed_starts'] += 1
+                meet = parallel['resumed_starts'] <= 2
+            else:
+                meet = False
+        try:
+            if meet:
+                first_two.wait(timeout=15)
+            return respond(request)
+        finally:
+            with parallel_lock:
+                parallel['active'] -= 1
     actual_time = time.time
     def clock():
         ticks[0] += 1
@@ -115,6 +135,9 @@ def notebook_smoke(output):
             assert len(calls) == 1
             journal=Path(str(paths['raw_results_csv'])+'.concurrent/queue/events.jsonl')
             prefix=journal.read_bytes()
+            frozen_contract=Path(paths['run_root'],'collection_contract.json').read_bytes()
+            config['concurrency']=2
+            config_path.write_text(json.dumps(config))
             stage[0]='notebook'
             notebook=json.loads((ROOT/'notebooks/RadLE_v1_5_Morning.ipynb').read_bytes())
             namespace=dict(CONFIG_PATH=config_path,REPO_REF=RELEASE,collection_client=client,_USE_OPENROUTER=True,
@@ -129,6 +152,8 @@ def notebook_smoke(output):
             assert attempts[rate_pair] == 3 and attempts[filter_pair] == 4, attempts
             assert len(calls) == 14 and len(attempts) == 9
             assert journal.read_bytes().startswith(prefix)
+            assert Path(paths['run_root'],'collection_contract.json').read_bytes()==frozen_contract
+            assert parallel['maximum']==2,parallel
             saved=queue.replay(journal,json.loads(journal.read_bytes().splitlines()[0]))
             assert all(s['status']=='success' for s in saved.values())
             rate_state=saved[queue.encode(['2',models[0]['name']])]
@@ -153,6 +178,8 @@ def notebook_smoke(output):
         partial_resume=True,parent_unchanged=True,journal_prefix_preserved=True,
         readable_reasoning_csv_parity=True,combined_audit=True,all_three_run_gates=True,
         completed_replay_calls=0,private_promotions=0,calls=calls)
+    result.update(resumed_from_slots=1,resumed_to_slots=2,max_parallel_requests=parallel['maximum'],
+                  frozen_collection_contract_unchanged=True)
     (output/'smoke_receipt.json').write_text(json.dumps(result,indent=2)+'\n')
     return result
 
@@ -187,6 +214,8 @@ class MorningTests(unittest.TestCase):
         self.assertEqual(c['retry_authorization']['max_pairs'],600)
         self.assertEqual(c['expected_cases'],200)
         self.assertEqual(c['ordinary_attempts'],2)
+        self.assertEqual(c['concurrency'],2)
+        self.assertEqual(c['contract_release'],'codex/radle-morning-qwen4-kimi-suv-20261212')
         self.assertEqual(c['openrouter_secret_name'],'SUV_OPENROUTER_API_KEY')
         self.assertTrue(c['automatic_repair'] and c['allow_missing_reasoning'])
         self.assertFalse(c['finalize_private'])
@@ -199,6 +228,22 @@ class MorningTests(unittest.TestCase):
         for cell in n['cells']:
             compile(''.join(cell['source']),'Morning','exec')
             self.assertFalse(cell['outputs'])
+
+    def test_openrouter_concurrency_is_bounded_and_identity_is_unchanged(self):
+        original=admission.load_config(ROOT/'configs'/CONFIG)
+        with tempfile.TemporaryDirectory(dir=ROOT/'tmp/t') as folder:
+            path=Path(folder)/'config.json'
+            for slots in (1,2):
+                config=copy.deepcopy(original)
+                config['concurrency']=slots
+                path.write_text(json.dumps(config))
+                self.assertEqual(admission.load_config(path)['concurrency'],slots)
+            for slots in (0,-1,3,4,True,1.5):
+                config=copy.deepcopy(original)
+                config['concurrency']=slots
+                path.write_text(json.dumps(config))
+                with self.assertRaises(ValueError):
+                    admission.load_config(path)
 
     def test_actual_notebook_resume_repair_and_replay(self):
         root=str(ROOT/'tmp/t')

@@ -204,7 +204,7 @@ class Gpt63Tests(unittest.TestCase):
         setup = ''.join(notebook['cells'][0]['source'])
         # The historical Astra profile remains tested above; Morning's active
         # setup may advance to a newer admitted cohort without changing cells 2-4.
-        self.assertIn('REPO_REF = "codex/radle-morning-qwen4-kimi-suv-20261212"', setup)
+        self.assertIn('REPO_REF = "codex/radle-morning-qwen4-kimi-2slots-20261212"', setup)
         self.assertIn('CONFIG_FILENAME = "radle_collection_qwen4_kimi.json"', setup)
         for cell in notebook['cells']:
             self.assertEqual(cell['cell_type'], 'code')
