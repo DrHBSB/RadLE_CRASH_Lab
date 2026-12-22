@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "parent_run": "gpt62_sol_pro_astra_max_openrouter_20261122",
+  "run_label": "gemini_helium_xhigh_direct_20261222",
+  "contract_release": "codex/radle-morning-gemini-helium-20261222",
+  "expected_cases": 200,
+  "output_cap": 32768,
+  "concurrency": 2,
+  "ordinary_attempts": 2,
+  "automatic_repair": true,
+  "retry_authorization": {
+    "id": "gemini_helium_xhigh_direct_20261222",
+    "max_pairs": 200,
+    "attempts_per_pair": 2,
+    "spacing_seconds": 60,
+    "include_uncertain": false,
+    "include_quota": false,
+    "include_exhausted": true
+  },
+  "new_models": [
+    {
+      "name": "gemini_helium_xhigh_direct",
+      "id": "google/gemini-helium",
+      "provider": "openrouter",
+      "max_transport_attempts": 1,
+      "omit_sampling": true,
+      "require_readable_reasoning": true,
+      "supported_reasoning_efforts": ["xhigh", "high", "medium", "low"],
+      "output_token_parameter": "max_tokens",
+      "expected_provider": "Google AI Studio",
+      "expected_returned_model_ids": ["gemini-helium", "models/gemini-helium"],
+      "extra": {
+        "reasoning": {"effort": "xhigh", "exclude": false},
+        "response_format": {"type": "json_object"}
+      }
+    }
+  ],
+  "finalize_private": false,
+  "transport": "gemini_direct",
+  "allow_missing_reasoning": true
+}
+
