@@ -14,6 +14,8 @@ COMPUTRIX_ID = 'lingsante-3.1-air-vl'
 COMPUTRIX_BASE = 'https://maas-api.computrix.ai/v1'
 ROUTES = {
     'anthropic/claude-fable-5.2': ('anthropic_direct', ANTHROPIC_ID, 'Anthropic'),
+    'anthropic/claude-opus-5.6': ('anthropic_direct', 'claude-opus-5-6', 'Anthropic'),
+    'anthropic/claude-sonnet-5.6': ('anthropic_direct', 'claude-sonnet-5-6', 'Anthropic'),
     'google/gemini-4-carbon': ('google_gemini_direct', GEMINI_ID, 'Google AI Studio'),
     'google/gemini-4-argon': ('google_gemini_direct', 'gemini-4-argon', 'Google AI Studio'),
     'google/gemini-4-hydrogen': ('google_gemini_direct', 'gemini-4-hydrogen', 'Google AI Studio'),
@@ -113,6 +115,11 @@ class DirectMorningClient:
         if any(part['type'] not in {'text', 'image_url'} for part in content):
             raise ValueError('Unexpected Morning message content')
         if transport == 'anthropic_direct':
+            extra = model.get('extra', {})
+            if (extra.get('reasoning', {}).get('exclude') is not False
+                    or extra.get('response_format') != {'type': 'json_object'}
+                    or model.get('omit_sampling') is not True):
+                raise ValueError('Anthropic direct request must keep readable reasoning and the JSON answer contract')
             payload = dict(model=native, max_tokens=cap,
                            messages=[dict(role='user', content=_convert_content_for_anthropic(content))],
                            thinking=dict(type='adaptive', display='summarized'),
@@ -140,7 +147,10 @@ class DirectMorningClient:
                                             max_output_tokens=cap, response_format=dict(type='json_object')))
 
     def create(self, *, model, native_payload, extra_body):
-        if model == ANTHROPIC_ID and extra_body['transport'] == 'anthropic_direct':
+        if (model in {route[1] for route in ROUTES.values() if route[0] == 'anthropic_direct'}
+                and extra_body['transport'] == 'anthropic_direct'):
+            if native_payload.get('model') != model or self._anthropic is None:
+                raise ValueError('Anthropic direct model or credential differs from the prepared request')
             with self._anthropic.messages.stream(**native_payload) as stream:
                 raw = stream.get_final_message().model_dump(mode='json')
             blocks = raw['content']

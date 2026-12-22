@@ -155,7 +155,7 @@ def writer_lock(folder):
 
 
 def append(path, event):
-    if (event.get('type') == 'result' and event.get('value', {}).get('request_identity')
+    if (event.get('type') in {'result', 'archived_response_recovered'} and event.get('value', {}).get('request_identity')
             and 'response_receipt' in event['value']):
         from radle_attempt_artifacts import persist
         value = event['value']
@@ -179,7 +179,7 @@ def resolve_event(event, journal):
     from radle_attempt_artifacts import read_verified
     ref = event['value_reference']
     name = ref['file']
-    if event.get('type') != 'result' or 'value' in event or Path(name).name != name:
+    if event.get('type') not in {'result', 'archived_response_recovered'} or 'value' in event or Path(name).name != name:
         raise ValueError('Invalid immutable result reference')
     artifact = read_verified({'path': str(Path(journal).parent.parent / 'attempt_artifacts' / name),
                               'sha256': ref['sha256']})
@@ -198,6 +198,19 @@ def identity(manifest):
         for key in ("source_sha256", "adapter_sha256", "scheduler_sha256"):
             contract.pop(key, None)
     return value
+
+
+def apply_archived_response_recovery(state, event, journal):
+    from radle_responses_recovery import completed_archive
+    source = completed_archive(state, journal)
+    before, after = state['value'], event.get('value') or {}
+    if (source is None or event['attempt'] != state['attempts'] or event['status'] not in {'success', 'flagged'}
+            or after.get('recovered_from_archived_response') is not True
+            or not after.get('fields')
+            or (after.get('recovered_generation') or {}).get('id') != source['payload']['id']
+            or any(before.get(key) != after.get(key) for key in ('response_receipt','request_identity','dispatch_receipt','attempt_history'))):
+        raise ValueError('Archived response recovery does not match original attempt')
+    state.update(status=event['status'], value=after, ready_at=0)
 
 
 def replay(path, manifest):
@@ -253,6 +266,8 @@ def replay(path, manifest):
         elif event['type'] == 'embedded_error_reclassified':
             code = verified_embedded_error(state, event['key'], path)
             apply_embedded_error_reclassification(state, event, code)
+        elif event['type'] == 'archived_response_recovered':
+            apply_archived_response_recovery(state, event, path)
         elif event["type"] == "repair_authorized":
             if (state['status'] not in {'uncertain', 'terminal', 'rejected'}
                     or 'repair_attempt' in state
@@ -295,7 +310,7 @@ def replay(path, manifest):
 
 
 def run(jobs, call, folder, *, concurrency=2, max_attempts=3, contract=None,
-        stop=None, resume_blocked=False, checkpoint=None, initial_attempts=None, on_event=None, heartbeat_seconds=30, selected_keys=None, repair_once=False, journal_recovery=None, repair_round=1, retry_authorization=None, first_503_seen=None):
+        stop=None, resume_blocked=False, checkpoint=None, initial_attempts=None, on_event=None, heartbeat_seconds=30, selected_keys=None, repair_once=False, journal_recovery=None, repair_round=1, retry_authorization=None, first_503_seen=None, archived_response_recovery=None):
     """call(job, attempt) makes ONE bounded-time request, with SDK retries disabled.
 
     checkpoint is an optional coordinator callback after each durable result.
@@ -359,6 +374,22 @@ def run(jobs, call, folder, *, concurrency=2, max_attempts=3, contract=None,
                     append(journal, event)
                 if retry_authorization is not None:
                     continue
+                if archived_response_recovery is not None:
+                    from radle_responses_recovery import completed_archive
+                    if completed_archive(state, journal) is not None:
+                        # A failure here leaves the original blocked state intact. A
+                        # completed response must never go through ordinary dispatch.
+                        recovered = archived_response_recovery(by_key[key], state, journal)
+                        event = dict(recovered, type='archived_response_recovered', key=key, attempt=state['attempts'])
+                        checked = dict(state)
+                        apply_archived_response_recovery(checked, event, journal)
+                        append(journal, event)
+                        states[key] = checked
+                        if checkpoint:
+                            checkpoint(states)
+                        job = by_key[key]
+                        print(f'RECOVERED case {job.case}/{job.model} from saved response; no inference.', flush=True)
+                        continue
                 embedded = verified_embedded_error(state, key, journal)
                 if embedded is not None:
                     event = {'type': 'embedded_error_reclassified', 'key': key,

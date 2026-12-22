@@ -205,9 +205,21 @@ class SharedAdmissionTests(unittest.TestCase):
         self.assertEqual(lingsante['contract_release'], 'codex/radle-morning-lingsante-computrix-repair-20261124')
         repeats_path = root / 'configs/radle_collection_gemini_repeats.json'
         repeats = admission.load_config(repeats_path)
-        self.assertIn('REPO_REF = "codex/radle-morning-qwen4-kimi-2slots-20261212"', setup)
+        self.assertIn('REPO_REF = "codex/radle-morning-claude56-direct-20261222"', setup)
         self.assertEqual(repeats['contract_release'], 'codex/radle-morning-gemini-repeats-20261206')
-        self.assertIn('CONFIG_FILENAME = "radle_collection_qwen4_kimi.json"', setup)
+        self.assertIn('CONFIG_FILENAME = "radle_collection_claude56.json"', setup)
+        claude = admission.load_config(root / 'configs/radle_collection_claude56.json')
+        self.assertEqual(claude['contract_release'], 'codex/radle-morning-claude56-direct-20261222')
+        self.assertEqual(claude['transport'], 'anthropic_direct')
+        self.assertEqual((claude['expected_cases'], claude['output_cap'], claude['concurrency'],
+                          claude['ordinary_attempts']), (200, 32768, 1, 2))
+        self.assertEqual(claude['retry_authorization']['max_pairs'], 400)
+        self.assertEqual([m['expected_returned_model_ids'] for m in claude['new_models']],
+                         [['claude-opus-5-6'], ['claude-sonnet-5-6']])
+        self.assertTrue(all(m['extra']['reasoning'] == {'effort': 'max', 'exclude': False}
+                            for m in claude['new_models']))
+        self.assertIn('CONFIG.get("transport") in {"gemini_direct", "anthropic_direct"}', code)
+        self.assertIn('anthropic==0.84.0', setup)
         arms = list(admission.repeat_arm_configs(repeats))
         models_by_arm = [arm['new_models'][0] for arm in arms]
         self.assertEqual([model['id'] for model in models_by_arm],

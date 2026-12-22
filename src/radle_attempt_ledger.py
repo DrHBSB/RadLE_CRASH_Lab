@@ -42,7 +42,7 @@ def read_ledger(journal, manifest):
                 case, model = json.loads(event['key'])
                 row = dict(source, case=case, model=model, event=kind,
                            event_attempt=event.get('attempt'), remote_execution_proven=False)
-                if kind == 'result':
+                if kind in {'result', 'archived_response_recovered'}:
                     value = event['value']
                     history = value.get('attempt_history') or {}
                     row.update(evidence_record(event['key'], dict(status=event['status'],

@@ -3648,6 +3648,10 @@ class AuditJournalAheadOfCheckpoint(RuntimeError):
     """A valid journal advanced past a CSV-bound checkpoint."""
 
 
+class ArchivedResponseAheadOfCheckpoint(AuditJournalAheadOfCheckpoint):
+    """Verified response recovery needs a fresh CSV projection."""
+
+
 def audit_saved_collection(output_csv, models, expected_cases, max_output_tokens, *, retry_policies=()):
     """Read-only audit, with non-mutating checkpoint validation if replay fails."""
     import radle_job_queue as queue
@@ -3676,15 +3680,20 @@ def audit_saved_collection(output_csv, models, expected_cases, max_output_tokens
     differences = [(saved_states[key], state) for key, state in states.items()
                    if saved_states[key] != {field: state[field] for field in ('status', 'attempts')}]
     if differences:
+        archived = [(old, new) for old, new in differences
+                    if old['status'] == 'blocked' and new['attempts'] == old['attempts']
+                    and new['status'] in {'success', 'flagged'}
+                    and new['value'].get('recovered_from_archived_response') is True]
         if (evidence_source == 'strict_journal_replay'
-                and all(old['status'] not in {'success', 'flagged'}
+                and all((old, new) in archived or (old['status'] not in {'success', 'flagged'}
                         and (new['attempts'] > old['attempts']
-                             or (new['attempts'] == old['attempts'] and old['status'] == 'uncertain'))
+                             or (new['attempts'] == old['attempts'] and old['status'] == 'uncertain')))
                         for old, new in differences)):
             if (file_sha256(journal) != journal_before or (folder / 'checkpoint.json').read_bytes() != checkpoint_before
                     or (folder / 'writer.lock').exists() or (folder / 'queue' / 'writer.lock').exists()):
                 raise RuntimeError('Audit evidence changed or a writer started during audit')
-            raise AuditJournalAheadOfCheckpoint('Audit journal/checkpoint disagreement: journal is ahead')
+            error = ArchivedResponseAheadOfCheckpoint if archived else AuditJournalAheadOfCheckpoint
+            raise error('Audit journal/checkpoint disagreement: journal is ahead')
         raise RuntimeError('Audit journal/checkpoint disagreement')
     unresolved = [dict(Master_Case_ID=json.loads(k)[0], model=json.loads(k)[1], status=s['status'], attempts=s['attempts'])
                   for k, s in states.items() if s['status'] not in {'success', 'flagged'}]

@@ -766,6 +766,18 @@ def collect(rb, *, client, image_folder, output_csv, models, test_limit=None,
             from radle_journal_recovery import recover
             queue_options['journal_recovery'] = lambda journal, manifest: recover(
                 queue, journal, manifest, output_csv, folder / 'checkpoint.json')
+            if not direct_transport and any(m.get('api_surface') == 'responses' for m in models):
+                from radle_responses_recovery import recover_fields
+
+                def recover_archived_response(job, state, journal):
+                    content = rb.build_content_array(job.case, image_index, prompt=prompt)
+                    recovered = recover_fields(rb, single_client, state, journal, model_by_name[job.model],
+                                               content, max_output_tokens, universal_temperature)
+                    if recovered is None:
+                        raise RuntimeError(f'Completed archive needs review for case {job.case}')
+                    return recovered
+
+                queue_options['archived_response_recovery'] = recover_archived_response
         if retry_authorization is not None:
             if repair_once:
                 raise ValueError('Choose explicit retry policy or legacy repair, not both')

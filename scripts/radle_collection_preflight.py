@@ -2,6 +2,9 @@
 import argparse
 import base64
 import csv
+import copy
+from contextlib import nullcontext
+import hashlib
 import io
 import json
 import os
@@ -18,6 +21,12 @@ import radle_collection_admission as admission
 
 
 DIRECT_MODELS = {
+    'anthropic/claude-opus-5.6': (
+        'ANTHROPIC_API_KEY', 'claude-opus-5-6',
+        'https://api.anthropic.com/v1/models/claude-opus-5-6'),
+    'anthropic/claude-sonnet-5.6': (
+        'ANTHROPIC_API_KEY', 'claude-sonnet-5-6',
+        'https://api.anthropic.com/v1/models/claude-sonnet-5-6'),
     'anthropic/claude-fable-5.2': (
         'ANTHROPIC_API_KEY', 'claude-fable-5-2',
         'https://api.anthropic.com/v1/models/claude-fable-5-2'),
@@ -153,22 +162,36 @@ def smoke(model, key, cap):
             'generation_id': response.id, 'pass': True}
 
 
-def direct_smoke(models, client, cap):
+def direct_smoke(models, client, cap, config=None, evidence_dir=None):
     """Send one synthetic case through the production collector and verify its saved evidence."""
     import radle_benchmark as benchmark
     from radle_attempt_artifacts import read_verified
     from radle_concurrent_collection import collect
     from radle_job_queue import encode, replay
 
-    with tempfile.TemporaryDirectory(prefix='radle-smoke-') as directory:
+    if evidence_dir is not None:
+        Path(evidence_dir).mkdir(parents=True, exist_ok=False)
+    location = nullcontext(str(evidence_dir)) if evidence_dir is not None else tempfile.TemporaryDirectory(prefix='radle-smoke-')
+    with location as directory:
         root = Path(directory)
         images = root / 'images'
         images.mkdir()
         smoke_image(comparison=True).save(images / '1.png')
         output = root / 'results.csv'
-        collect(benchmark, client=client, image_folder=images, output_csv=output,
-                models=models, prompt=DIRECT_SMOKE_PROMPT, max_output_tokens=cap,
-                concurrency=2, max_attempts=1, allow_partial_result=True)
+        options = dict(client=client, image_folder=images, output_csv=output,
+                       models=models, prompt=DIRECT_SMOKE_PROMPT, max_output_tokens=cap,
+                       concurrency=config['concurrency'] if config else 2,
+                       max_attempts=config['ordinary_attempts'] if config else 1, allow_partial_result=True)
+        collect(benchmark, **options)
+        if config and config.get('automatic_repair'):
+            from radle_retry_policy import direct_repair_passes
+            for policy in direct_repair_passes(config['retry_authorization']):
+                journal = root / 'results.csv.concurrent' / 'queue' / 'events.jsonl'
+                with journal.open(encoding='utf-8') as stream:
+                    manifest = json.loads(stream.readline())
+                if all(v['status'] in ('success', 'flagged') for v in replay(journal, manifest).values()):
+                    break
+                collect(benchmark, **options, resume_blocked=True, retry_authorization=policy)
         with output.open(encoding='utf-8-sig', newline='') as stream:
             row, = csv.DictReader(stream)
         journal = root / 'results.csv.concurrent' / 'queue' / 'events.jsonl'
@@ -180,7 +203,9 @@ def direct_smoke(models, client, cap):
         receipts = []
         for model in models:
             state = states[encode(['1', model['name']])]
-            if state['status'] == 'success':
+            if state['status'] in ('success', 'flagged') and model['id'].startswith('anthropic/'):
+                receipts.append(verify_anthropic_smoke(row, state, model, cap, read_verified, client, images, root))
+            elif state['status'] == 'success':
                 receipts.append(verify_direct_smoke(row, state, model, cap, read_verified))
             else:
                 result = state['value']
@@ -189,12 +214,14 @@ def direct_smoke(models, client, cap):
                 if result.get('response_receipt'):
                     archived = read_verified(result['response_receipt'])
                     native = archived['payload']['native_response']
-                    receipt.update(returned_model=native.get('modelVersion'),
-                                   finish_reason=(native.get('candidates') or [{}])[0].get('finishReason'),
-                                   native_usage=native.get('usageMetadata'),
+                    receipt.update(returned_model=native.get('modelVersion') or native.get('model'),
+                                   finish_reason=(native.get('candidates') or [{}])[0].get('finishReason') or native.get('stop_reason'),
+                                   native_usage=native.get('usageMetadata') or native.get('usage'),
                                    request_sha256=archived['identity']['request_sha256'],
                                    response_sha256=result['response_receipt']['sha256'])
                 receipts.append(receipt)
+        if evidence_dir is not None:
+            (root / 'verification.json').write_text(json.dumps(receipts, indent=2) + '\n', encoding='utf-8')
         return receipts
 
 
@@ -258,12 +285,92 @@ def verify_direct_smoke(row, state, model, cap, read_verified):
             'response_sha256': result['response_receipt']['sha256'], 'pass': True}
 
 
+
+def verify_anthropic_smoke(row, state, model, cap, read_verified, client, images, root):
+    """Verify saved direct-native output and reconstruct the exact prepared payload."""
+    import radle_benchmark as benchmark
+    from radle_direct_morning import SCHEMA
+    name = model['name']
+    def field(key):
+        return row[f'{key}_{name}']
+    result = state['value']
+    dispatch = read_verified(result['dispatch_receipt'])
+    prepared = read_verified(dispatch['payload']['prepared'])
+    response = read_verified(result['response_receipt'])
+    if not dispatch['identity'] == prepared['identity'] == response['identity'] == result['request_identity']:
+        raise ValueError(f'{name}: attempt identities differ')
+    raw = response['payload']['native_response']
+    blocks = raw['content']
+    thought = '\n\n'.join(b.get('thinking', '') for b in blocks if b.get('type') == 'thinking')
+    answer = json.loads(''.join(b.get('text', '') for b in blocks if b.get('type') == 'text'))
+    reasoning_characters = validate_smoke_fields(row, model)
+    details = prepared['payload']
+    retry = details['reasoning_retry']
+    extra = json.loads(field('Actual_Request_Extra'))
+    native = DIRECT_MODELS[model['id']][1]
+    effort = retry['selected_effort']
+    if (details['native_model'] != native or details['transport'] != 'anthropic_direct'
+            or details['max_output_tokens'] != cap or retry != json.loads(field('Reasoning_Retry_Metadata'))
+            or effort != field('Reasoning_Effort_Requested') or extra['reasoning']['effort'] != effort
+            or extra['max_output_tokens'] != cap or extra['transport'] != 'anthropic_direct'):
+        raise ValueError(f'{name}: request evidence differs from the config')
+    selected = copy.deepcopy(model)
+    selected['extra']['reasoning']['effort'] = effort
+    content = benchmark.build_content_array('1', benchmark.build_image_index(images), prompt=DIRECT_SMOKE_PROMPT)
+    params = benchmark.build_api_params(selected, content, cap, benchmark.UNIVERSAL_TEMPERATURE)
+    _, request = client.prepare_request(selected, params)
+    digest = hashlib.sha256(json.dumps(request, sort_keys=True, ensure_ascii=False, allow_nan=False).encode()).hexdigest()
+    payload = request['native_payload']
+    if (digest != prepared['identity']['request_sha256'] or payload['model'] != native
+            or payload['max_tokens'] != cap or payload['thinking'] != {'type': 'adaptive', 'display': 'summarized'}
+            or payload['output_config'] != {'effort': effort, 'format': {'type': 'json_schema', 'schema': SCHEMA}}):
+        raise ValueError(f'{name}: reconstructed native request differs from prepared evidence')
+    first = []
+    for path in (root / 'results.csv.concurrent' / 'attempt_artifacts').glob('*.prepared.*.json'):
+        raw_bytes = path.read_bytes()
+        if hashlib.sha256(raw_bytes).hexdigest() != path.name.split('.')[-2]:
+            raise ValueError('Prepared artifact hash mismatch')
+        item = json.loads(raw_bytes)
+        if item['identity']['model'] == name and item['identity']['journal_attempt'] == 1:
+            first.append(item)
+    if len(first) != 1 or first[0]['payload']['reasoning_retry']['selected_effort'] != model['extra']['reasoning']['effort']:
+        raise ValueError(f'{name}: first attempt did not use configured maximum effort')
+    if (raw.get('stop_reason') not in ('end_turn', 'stop_sequence')
+            or raw.get('model') not in model['expected_returned_model_ids']
+            or field('Actual_Provider_Model') != raw['model'] or field('OpenRouter_Response_Model') != raw['model']
+            or field('Provider') != 'Anthropic' or field('Transport') != 'anthropic_direct'
+            or not raw.get('id') or field('Reasoning_Raw').strip() != thought.strip()
+            or answer.get('diagnosis', '').strip().casefold() != 'circle'
+            or answer['diagnosis'] != field('Diagnosis') or type(answer.get('likert_score')) is not int
+            or answer['likert_score'] != int(field('Likert')) or json.loads(field('Raw_Response')) != answer):
+        raise ValueError(f'{name}: native response and saved result differ')
+    usage = raw['usage']
+    saved_usage = json.loads(field('Usage_JSON'))
+    prompt, completion = usage.get('input_tokens'), usage.get('output_tokens')
+    reasoning = (usage.get('output_tokens_details') or {}).get('thinking_tokens')
+    if (type(prompt) is not int or prompt <= 0 or type(completion) is not int or completion <= 0
+            or int(field('Prompt_Tokens')) != prompt or saved_usage['prompt_tokens'] != prompt
+            or int(field('Total_Tokens_Out')) != completion or saved_usage['completion_tokens'] != completion):
+        raise ValueError(f'{name}: native usage differs from saved usage')
+    if reasoning is not None and (type(reasoning) is not int or reasoning < 0
+            or saved_usage['completion_tokens_details']['reasoning_tokens'] != reasoning):
+        raise ValueError(f'{name}: native reasoning tokens differ from saved usage')
+    return {'model': model['id'], 'returned_model': raw['model'], 'provider': 'Anthropic',
+            'transport': 'anthropic_direct', 'requested_effort': effort, 'output_cap': cap,
+            'finish_reason': raw['stop_reason'], 'diagnosis': field('Diagnosis'), 'likert': answer['likert_score'],
+            'reasoning_characters': reasoning_characters, 'prompt_tokens': prompt, 'completion_tokens': completion,
+            'reasoning_tokens': reasoning, 'reasoning_tokens_available': reasoning is not None,
+            'generation_id': raw['id'], 'attempts': state['attempts'],
+            'request_sha256': result['request_identity']['request_sha256'],
+            'response_sha256': result['response_receipt']['sha256'], 'pass': True}
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', default=str(ROOT / 'configs/radle_collection.json'))
     parser.add_argument('--smoke', action='store_true', help='make one synthetic inference per new model')
-    parser.add_argument('--direct', action='store_true', help='check native provider model metadata and optionally run a Gemini smoke')
+    parser.add_argument('--direct', action='store_true', help='check native provider model metadata and optionally run a direct smoke')
     parser.add_argument('--model', action='append', help='limit checks to a configured model ID or name')
+    parser.add_argument('--evidence-dir', help='new directory for persistent direct smoke evidence')
     parser.add_argument('--smoke-output-cap', type=int, help='OpenRouter smoke cap (default 8192). Direct smoke uses the config cap.')
     args = parser.parse_args()
     config = admission.load_config(args.config)
@@ -282,16 +389,19 @@ def main():
             print(json.dumps({'smoke': receipt}))
         return
     if args.direct:
-        if args.smoke and any(DIRECT_MODELS.get(model['id'], (None,))[0] != 'GEMINI_API_KEY' for model in models):
-            parser.error('Direct smoke requires only Gemini models')
+        if args.smoke and any(model['id'] not in DIRECT_MODELS for model in models):
+            parser.error('Direct smoke requires configured native models')
         if args.smoke_output_cap is not None and args.smoke_output_cap != config['output_cap']:
             parser.error('Direct smoke uses the configured collection cap')
         print(json.dumps({'metadata': [direct_metadata(model, config['output_cap']) for model in models]}))
         if args.smoke:
             from radle_direct_morning import DirectMorningClient
 
-            client = DirectMorningClient(None, load_key('GEMINI_API_KEY'))
-            receipts = direct_smoke(models, client, config['output_cap'])
+            credentials = {DIRECT_MODELS[m['id']][0] for m in models}
+            client = DirectMorningClient(load_key('ANTHROPIC_API_KEY') if 'ANTHROPIC_API_KEY' in credentials else None,
+                                         load_key('GEMINI_API_KEY') if 'GEMINI_API_KEY' in credentials else None)
+            use_config = config if credentials == {'ANTHROPIC_API_KEY'} else None
+            receipts = direct_smoke(models, client, config['output_cap'], use_config, args.evidence_dir)
             for receipt in receipts:
                 print(json.dumps({'smoke': receipt}))
             if any(not receipt['pass'] for receipt in receipts):
