@@ -289,7 +289,9 @@ def saved_collection_complete(rb, paths, models, config):
         result = rb.audit_saved_collection(output, models, config['expected_cases'], config['output_cap'],
                                            retry_policies=retry_policies)
     except RuntimeError as exc:
-        lag = (repeat_arm and isinstance(exc, rb.AuditJournalAheadOfCheckpoint)
+        # Single-arm Gemini runs use the same journal replay as repeat arms.
+        lag = ((repeat_arm or config.get('transport') == 'gemini_direct')
+               and isinstance(exc, rb.AuditJournalAheadOfCheckpoint)
                or isinstance(exc, rb.ArchivedResponseAheadOfCheckpoint))
         if ((str(exc) != 'Audit checkpoint CSV hash mismatch' and not lag)
                 or config.get('finalize_private')
