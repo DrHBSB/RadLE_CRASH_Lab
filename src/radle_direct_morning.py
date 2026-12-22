@@ -20,6 +20,7 @@ ROUTES = {
     'google/gemini-4-argon': ('google_gemini_direct', 'gemini-4-argon', 'Google AI Studio'),
     'google/gemini-4-hydrogen': ('google_gemini_direct', 'gemini-4-hydrogen', 'Google AI Studio'),
     'google/gemini-4-neon': ('google_gemini_direct', 'gemini-4-neon', 'Google AI Studio'),
+    'google/gemini-helium': ('google_gemini_direct', 'gemini-helium', 'Google AI Studio'),
 }
 SCHEMA = {
     'type': 'object',
@@ -315,3 +316,4 @@ def normalized(raw, response_id, model, provider, transport, answer, thought, pr
     response._radle_remote_unverified = status == 'error' or not model
     response._radle_policy_rejected = status == 'content_filter'
     return response
+
