@@ -86,6 +86,11 @@ class SharedAdmissionTests(unittest.TestCase):
             self.assertFalse(admission.saved_collection_complete(rb, paths, fixture.models, config))
             self.assertEqual(fixture.output.read_bytes(), saved_before)
             self.assertEqual(journal.read_bytes(), journal_before)
+            single_arm = dict(config)
+            single_arm.pop('repeat_arm', None)
+            self.assertFalse(admission.saved_collection_complete(rb, paths, fixture.models, single_arm))
+            self.assertEqual(fixture.output.read_bytes(), saved_before)
+            self.assertEqual(journal.read_bytes(), journal_before)
             checkpoint = journal.parent.parent / 'checkpoint.json'
             checkpoint_before = checkpoint.read_bytes()
             future = json.loads(checkpoint_before)
@@ -93,6 +98,8 @@ class SharedAdmissionTests(unittest.TestCase):
             checkpoint.write_text(json.dumps(future), encoding='utf-8')
             with self.assertRaisesRegex(RuntimeError, 'Audit journal/checkpoint disagreement'):
                 admission.saved_collection_complete(rb, paths, fixture.models, config)
+            with self.assertRaisesRegex(RuntimeError, 'Audit journal/checkpoint disagreement'):
+                admission.saved_collection_complete(rb, paths, fixture.models, single_arm)
             checkpoint.write_bytes(checkpoint_before)
 
             before_calls = sum(bool(c.args and c.args[0]) for c in provider.call_args_list)
@@ -205,9 +212,9 @@ class SharedAdmissionTests(unittest.TestCase):
         self.assertEqual(lingsante['contract_release'], 'codex/radle-morning-lingsante-computrix-repair-20261124')
         repeats_path = root / 'configs/radle_collection_gemini_repeats.json'
         repeats = admission.load_config(repeats_path)
-        self.assertIn('REPO_REF = "codex/radle-morning-claude56-direct-20261222"', setup)
+        self.assertRegex(setup, r'REPO_REF = "[0-9a-f]{40}"')
         self.assertEqual(repeats['contract_release'], 'codex/radle-morning-gemini-repeats-20261206')
-        self.assertIn('CONFIG_FILENAME = "radle_collection_claude56.json"', setup)
+        self.assertIn('CONFIG_FILENAME = "radle_collection_gemini_helium.json"', setup)
         claude = admission.load_config(root / 'configs/radle_collection_claude56.json')
         self.assertEqual(claude['contract_release'], 'codex/radle-morning-claude56-direct-20261222')
         self.assertEqual(claude['transport'], 'anthropic_direct')
